@@ -73,13 +73,13 @@ public class PolicyResolver {
     private static final String SPECIFICATION_NOT_RESOLVABLE = "The product specification %s referenced by offering %s could not be resolved.";
     private static final String PROVIDER_NOT_RESOLVABLE = "The contract-management of provider %s referenced by product specification %s could not be resolved.";
     private static final String QUOTE_NOT_RESOLVABLE = "The quote %s referenced by the order could not be resolved.";
-    private static final String CONFLICTING_POLICIES = "The composition of specification %s contains two different policies claiming the uid %s. Refusing to install either of them.";
+    private static final String CONFLICTING_POLICIES = "The composition of specification %s contains two different entries claiming the uid %s (%s vs. %s). Refusing to install either of them.";
     private static final String CONFLICTING_PROVIDERS = "The composition of specification %s declares more than one provider: %s. Composition across providers is not supported.";
     private static final String INVALID_SERVICE_POLICY = "A service entry of the %s characteristic needs a non-blank string '%s' and an object '%s'; got serviceId %s with keys %s.";
     private static final String ODRL_UID_KEY = "odrl:uid";
     private static final String SERVICE_ID_KEY = "serviceId";
     private static final String SERVICE_POLICY_KEY = "policy";
-    private static final String MAIN_POLICY_LABEL = "<main>";
+    static final String MAIN_POLICY_LABEL = "<main>";
     private static final TypeReference<Map<String, Object>> POLICY_TYPE = new TypeReference<>() {
     };
 
@@ -198,8 +198,7 @@ public class PolicyResolver {
         List<ServicePolicy> policies = aggregatePolicies(graph, specificationId);
         log.debug("Specification {} configures the policies {}.", specificationId,
                 policies.stream().map(entry -> "%s@%s".formatted(
-                        entry.policy().getOrDefault(ODRL_UID_KEY, "<no uid>"),
-                        Optional.ofNullable(entry.serviceId()).orElse(MAIN_POLICY_LABEL))).toList());
+                        entry.policy().getOrDefault(ODRL_UID_KEY, "<no uid>"), placementOf(entry))).toList());
         return governingProvider(graph, specificationId)
                 .map(id -> organizationResolver.getContractManagement(id)
                         .map(cm -> new PolicyConfig(cm, policies))
@@ -239,10 +238,14 @@ public class PolicyResolver {
             Object uid = entry.policy().getOrDefault(ODRL_UID_KEY, entry);
             ServicePolicy known = byUid.putIfAbsent(uid, entry);
             if (known != null && !known.equals(entry)) {
-                throw new TMForumException(FailureReason.CONFLICTING_POLICIES, CONFLICTING_POLICIES.formatted(specificationId, uid));
+                throw new TMForumException(FailureReason.CONFLICTING_POLICIES, CONFLICTING_POLICIES.formatted(specificationId, uid, placementOf(known), placementOf(entry)));
             }
         });
         return List.copyOf(byUid.values());
+    }
+
+    private static String placementOf(ServicePolicy entry) {
+        return Optional.ofNullable(entry.serviceId()).orElse(MAIN_POLICY_LABEL);
     }
 
     /**

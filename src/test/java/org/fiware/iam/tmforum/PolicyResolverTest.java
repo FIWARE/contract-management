@@ -42,6 +42,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Matchers.any;
 import static org.mockito.Matchers.eq;
 import static org.mockito.Mockito.mock;
@@ -441,6 +442,13 @@ class PolicyResolverTest {
 				"Two different policies claiming one uid must not be installed.");
 		assertEquals(true, exception.getMessage().contains(POLICY_ID),
 				"The message should name the conflicting uid.");
+		assertTrue(exception.getMessage().contains(
+						placements(PolicyResolver.MAIN_POLICY_LABEL, PolicyResolver.MAIN_POLICY_LABEL)),
+				"The message should name both placements of the uid: " + exception.getMessage());
+	}
+
+	private static String placements(String known, String conflicting) {
+		return "(%s vs. %s)".formatted(known, conflicting);
 	}
 
 	@Test
@@ -550,21 +558,22 @@ class PolicyResolverTest {
 				Arguments.of("the same entry in two parts is applied once",
 						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
 						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
-						List.of(new ServicePolicy(PAP_SERVICE_ID, SERVICE_POLICY)), null),
+						List.of(new ServicePolicy(PAP_SERVICE_ID, SERVICE_POLICY)), null, null),
 				Arguments.of("the same uid under two services conflicts",
 						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
 						serviceEntry(OTHER_PAP_SERVICE_ID, SERVICE_POLICY),
-						null, FailureReason.CONFLICTING_POLICIES),
+						null, FailureReason.CONFLICTING_POLICIES, placements(PAP_SERVICE_ID, OTHER_PAP_SERVICE_ID)),
 				Arguments.of("the same uid under a service and the main policy set conflicts",
 						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
 						SERVICE_POLICY,
-						null, FailureReason.CONFLICTING_POLICIES));
+						null, FailureReason.CONFLICTING_POLICIES,
+						placements(PAP_SERVICE_ID, PolicyResolver.MAIN_POLICY_LABEL)));
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("composedServiceEntries")
 	void getAuthorizationPolicy_aggregatesServiceEntriesOfTheComposition(String description, Object productValue,
-			Object serviceValue, List<ServicePolicy> expected, FailureReason expectedFailure) {
+			Object serviceValue, List<ServicePolicy> expected, FailureReason expectedFailure, String expectedPlacements) {
 		generalProperties.setEnableSpecificationComposition(true);
 		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
 		mockSpecification(specificationWithPolicyValue(productValue)
@@ -575,6 +584,8 @@ class PolicyResolverTest {
 			TMForumException exception = assertThrows(TMForumException.class,
 					() -> policyResolver.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD)).block());
 			assertEquals(expectedFailure, exception.getReason());
+			assertTrue(exception.getMessage().contains(expectedPlacements),
+					"The message should name both placements of the uid: " + exception.getMessage());
 			return;
 		}
 		List<PolicyResolver.PolicyConfig> configs = policyResolver
