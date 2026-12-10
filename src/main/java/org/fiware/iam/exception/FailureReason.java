@@ -18,6 +18,7 @@ public enum FailureReason {
 	QUOTE_NOT_RESOLVABLE("quote_not_resolvable"),
 	PROVIDER_NOT_RESOLVABLE("provider_not_resolvable"),
 	CONFLICTING_POLICIES("conflicting_policies"),
+	INVALID_SERVICE_POLICY("invalid_service_policy"),
 	CONFLICTING_PROVIDERS("conflicting_providers"),
 	POLICY_MISSING_UID("policy_missing_uid"),
 	POLICY_MISSING_PERMISSION("policy_missing_permission"),

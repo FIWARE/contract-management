@@ -13,6 +13,7 @@ import org.fiware.iam.cm.model.OrderEventVO;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.http.HttpResponses;
 import org.fiware.iam.domain.ContractManagement;
+import org.fiware.iam.domain.ServicePolicy;
 import org.fiware.iam.handlers.ProductOrderHandler;
 import org.fiware.iam.tmforum.CredentialsConfigResolver;
 import org.fiware.iam.tmforum.OrganizationResolver;
@@ -87,7 +88,11 @@ public class ContractManagementProductOrderHandler implements ProductOrderHandle
         Map<ContractManagement, OrderEventVO> orderMap = new HashMap<>();
         resultTuple.getT1()
                 .forEach(policyConfig -> {
+                    // service-scoped policies are not forwarded yet: an old receiver would install them
+                    // under its main policy set, so they stay closed until the wire format carries the service
                     List<OdrlPolicyJsonVO> odrlPolicies = policyConfig.policies().stream()
+                            .filter(servicePolicy -> servicePolicy.serviceId() == null)
+                            .map(ServicePolicy::policy)
                             .map(cmMapper::map)
                             .toList();
                     if (orderMap.containsKey(policyConfig.contractManagement())) {

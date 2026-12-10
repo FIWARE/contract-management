@@ -7,6 +7,7 @@ import jakarta.inject.Singleton;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.fiware.iam.configuration.GeneralProperties;
+import org.fiware.iam.domain.ServicePolicy;
 import org.fiware.iam.handlers.ProductOrderHandler;
 import org.fiware.iam.tmforum.OrganizationResolver;
 import org.fiware.iam.tmforum.PolicyResolver;
@@ -14,7 +15,6 @@ import org.fiware.iam.tmforum.productorder.model.ProductOrderVO;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -87,7 +87,7 @@ public class PapProductOrderHandler implements ProductOrderHandler {
     }
 
     // only return policies intended for local
-    private List<Map<String, Object>> filterLocalPolicies(List<PolicyResolver.PolicyConfig> policyConfigs) {
+    private List<ServicePolicy> filterLocalPolicies(List<PolicyResolver.PolicyConfig> policyConfigs) {
         return policyConfigs.stream()
                 .filter(policyConfig -> policyConfig.contractManagement().isLocal())
                 .map(PolicyResolver.PolicyConfig::policies)
