@@ -23,6 +23,7 @@ public enum FailureReason {
 	POLICY_MISSING_PERMISSION("policy_missing_permission"),
 	POLICY_INVALID_ASSIGNEE("policy_invalid_assignee"),
 	PAP_REJECTED_POLICY("pap_rejected_policy"),
+	PAP_SERVICE_NOT_FOUND("pap_service_not_found"),
 	TIL_REJECTED_ISSUER("til_rejected_issuer"),
 	TIL_READ_FAILED("til_read_failed"),
 	TIL_REVOKE_FAILED("til_revoke_failed"),

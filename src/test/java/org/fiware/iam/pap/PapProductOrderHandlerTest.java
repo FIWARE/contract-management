@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -49,7 +50,7 @@ public class PapProductOrderHandlerTest {
 
 		assertNotNull(response, "An order without a policy must still be answered.");
 		assertEquals(HttpStatus.NO_CONTENT, response.getStatus(), "Nothing to publish is not a failure.");
-		verify(papAdapter, never()).createPolicy(any(), any(), any());
+		verify(papAdapter, never()).createPolicy(any(), any(), any(Map.class));
 	}
 
 	@Test
@@ -61,6 +62,6 @@ public class PapProductOrderHandlerTest {
 
 		assertNotNull(response, "A stopped order without a policy must still be answered.");
 		assertEquals(HttpStatus.NO_CONTENT, response.getStatus(), "Nothing to delete is not a failure.");
-		verify(papAdapter, never()).deletePolicy(any(), any());
+		verify(papAdapter, never()).deletePolicy(any(), any(Map.class));
 	}
 }
