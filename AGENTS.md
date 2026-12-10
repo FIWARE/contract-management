@@ -39,7 +39,8 @@ src/main/java/org/fiware/iam/
     Oid4VpAuthHandler.java          # OID4VP authentication filter
     AuthHandler.java                # General auth filter
   management/                       # Contract management adapter/controller
-  pap/                              # Policy administration point
+  pap/                              # ODRL-PAP: PAPAdapter, PapProductOrderHandler; policies go to /policy or, with a
+                                    # serviceId (domain/ServicePolicy, ticket 211), to /service/{id}/policy
   til/                              # TrustedIssuersListAdapter: scope-attributed grants at the trusted-issuers-list (TIL)
   tmforum/                          # TM Forum API integration (orders, catalog, agreements, quotes)
   exception/                        # Custom exception types (ContractManagementException base, FailureReason codes)
