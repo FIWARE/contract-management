@@ -119,20 +119,34 @@ and deleted exactly as before.
   `servicePolicies` side.
 - `src/main/java/org/fiware/iam/management/ContractManagementController.java`: `handleOrderStart` /
   `handleOrderStop` build `ServicePolicy(null, p.getAdditionalProperties())` for `policies` and
-  `ServicePolicy(sp.getServiceId(), sp.getPolicy().getAdditionalProperties())` for `servicePolicies` (null-safe).
+  `ServicePolicy(sp.getServiceId(), sp.getPolicy().getAdditionalProperties())` for `servicePolicies`.
   Feed all of them into the same `successList`.
+  - A `null` `servicePolicies` (or `policies`) list means empty.
+  - `useBeanValidation=false`, so the spec's `required` is not enforced. Validate every `servicePolicies` entry
+    up front, before the TIL grant/revoke and any PAP call: a `null` entry, a `null` `policy` or a blank
+    `serviceId` throws `IllegalArgumentException(FailureReason.INVALID_SERVICE_POLICY.format(...))` (the same way
+    `PAPAdapter.invalidPolicy` builds it), which `CatchAllExceptionHandler` answers with 400. Never skip such an
+    entry silently: the receiver would grant at the TIL, answer 200 and install no policy.
 - `src/main/java/org/fiware/iam/pap/PAPAdapter.java`: remove the now unused `Map` overloads.
 - Tests (new or extended unit tests with Mockito, parameterized where possible):
   - `ContractManagementControllerTest`: the start and stop events with only `policies`, only `servicePolicies`,
     and both call the adapter with the right `ServicePolicy` values. A `PAP_SERVICE_NOT_FOUND` error propagates.
+    A `null` `servicePolicies` list behaves like an empty one. Parameterized over start and stop: an entry with a
+    `null` `policy`, a `null` or blank `serviceId`, or a `null` entry fails with `IllegalArgumentException`
+    (`invalid_service_policy`), and neither the TIL adapter nor the PAP adapter is called.
   - `ContractManagementProductOrderHandlerTest` (or the existing test of `toOrderMap`, if any): service entries end
     up in `servicePolicies` with their id; main entries end up in `policies`.
 
 **Acceptance:** `mvn test` passes. An `OrderEvent` without `servicePolicies` behaves as before.
 
 ### Step 4: JSON schemas, README and AGENTS.md
-- `schemas/odrl/policyValue.json`: `value` becomes `oneOf` a policy (`./policy.json`), a service entry, or an array
-  of them, matching what `CharacteristicValues.flatten` accepts.
+- `schemas/odrl/policyValue.json`: `value` becomes `oneOf` a policy, a service entry (`./servicePolicy.json`), or
+  an array of them, matching what `CharacteristicValues.flatten` accepts. `policy.json` has no `required` keys and
+  no `additionalProperties: false`, so a service entry also validates as a plain policy and would match two
+  `oneOf` branches. The policy branch must therefore exclude the wrapper, mirroring the resolver's rule that an
+  element with `serviceId` is a service entry:
+  `{"allOf": [{"$ref": "./policy.json"}, {"not": {"required": ["serviceId"]}}]}`. Define the element as one
+  `$defs` entry (policy-or-service `oneOf`) and use it both directly and as the array `items`.
 - Add `schemas/odrl/servicePolicy.json`: `serviceId` (non-empty string) and `policy` (`./policy.json`), both
   required, with `additionalProperties: false`.
 - `README.md`, section `## Supported Events` → `### Product Order` → `#### Create / StateChange`: add a short
@@ -145,7 +159,9 @@ and deleted exactly as before.
 - `AGENTS.md`: extend the `pap/` line by one phrase (main vs. `/service/{id}/policy`, via `domain/ServicePolicy`).
 
 **Acceptance:** the schemas are valid JSON Schema (2020-12), the example in the README validates against
-`policyCharacteristic.json`, and the docs match the implemented behaviour.
+`policyCharacteristic.json` (check it with a 2020-12 validator, e.g. `check-jsonschema` or Python `jsonschema`),
+a plain policy and a service entry each match exactly one `oneOf` branch, a service entry with a missing `policy`
+is rejected, and the docs match the implemented behaviour.
 
 ### Step 5: Integration test against a PAP with services
 - `src/test/resources/k3s/odrl-pap.yaml` / `odrl-pap-provider.yaml`: the PAP image is `quay.io/fiware/odrl-pap:1.0.0`.
@@ -162,7 +178,9 @@ and deleted exactly as before.
   4. stops the order and asserts the service policy is gone.
 
   Add a second case: an order whose service does not exist at the PAP does not create the policy.
-  Reuse the existing helper and constant style of the IT. Use no magic strings, only named constants.
+  The ITs have no GET-based PAP assertions yet (`ContractManagementIT` only embeds policy JSON), so add a small
+  PAP lookup helper (status of `GET` on a policy path, via Unirest like the other IT calls). Otherwise follow the
+  existing constant style of the IT. Use no magic strings, only named constants.
 - Run `mvn verify`, or at least the new IT, and fix any failures.
 
 **Acceptance:** `mvn verify` passes, including the new IT. Existing ITs for main policies stay green.
