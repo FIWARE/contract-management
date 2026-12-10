@@ -21,13 +21,25 @@ behave exactly as they do today.
 - **De-duplication / conflicts.** `aggregatePolicies` keys entries by `odrl:uid`, as it does today. Two entries are
   identical only if both the policy and the `serviceId` match. The same uid with a different policy *or* a
   different service is `CONFLICTING_POLICIES`.
-- **Missing service.** CM never creates services. If the PAP answers 404 to a service-scoped *create*, CM raises a
-  `PapException` with the new `FailureReason.PAP_SERVICE_NOT_FOUND`. It is logged once, by the order handler or by
-  `CatchAllExceptionHandler`, as the AGENTS.md logging conventions require. On *delete*, a 404 cannot tell a
-  missing service from a missing policy, so it is handled exactly like a main-path delete failure
-  (`PAP_REJECTED_POLICY`), with the service id added to the message.
-- **Deletion.** `handleProductOrderStop` already re-resolves the policies from the catalog, so it gets the same
-  `serviceId` the policy was created under.
+- **Missing service.** CM never creates services. Before a service-scoped *create*, CM checks the service with
+  `serviceClient.getService(serviceId)`. A 404 there raises a `PapException` with the new
+  `FailureReason.PAP_SERVICE_NOT_FOUND`, and no create call is made. The check is needed because the PAP's 404 on
+  create does not mean nothing was stored: `ServiceResource.createServicePolicyWithId` is
+  `checkNotFound(serviceId).orElse(super.createPolicyWithId(...))`, so `orElse` (not `orElseGet`) persists the policy
+  under the missing service before it answers 404. That orphan would take effect once someone creates the service.
+  This is an upstream bug in odrl-pap and should be reported there. A 404 on the create itself is still mapped to
+  `PAP_SERVICE_NOT_FOUND` as a fallback (service deleted between check and create). The error is logged once, by the
+  order handler or by `CatchAllExceptionHandler`, as the AGENTS.md logging conventions require.
+- **Deletion.** `handleProductOrderStop` re-resolves the policies from the catalog. That gives the `serviceId` the
+  policy was created under only while the catalog is unchanged; a spec that moves a policy to another service (or
+  between main and a service) while orders are active yields a different one. The PAP does not report this:
+  `DELETE /service/{id}/policy/odrl/{uid}` deletes only if the policy belongs to that service and *always* answers
+  204, never 404. CM therefore keeps the service-scoped delete and verifies it: after the delete it calls the
+  unscoped `GET /policy/odrl/{uid}` (uids are global in the PAP, and this lookup ignores the service). A 404 means
+  the policy is gone. A 200 means it is still there, possibly under another service, and raises
+  `PAP_REJECTED_POLICY` with the service id and uid in the message, so the stop fails loudly instead of leaving
+  access in place unnoticed. Any other error on the delete or the lookup is also `PAP_REJECTED_POLICY`. Main-path
+  deletes stay unchanged (`DELETE /policy/odrl/{uid}` already deletes by uid regardless of service).
 - **Remote CM wire format.** `OrderEvent.policies` (main policies) stays unchanged. A new optional
   `servicePolicies: [ServicePolicy{serviceId, policy}]` carries the service-scoped ones. A receiver that has not
   been upgraded ignores the unknown field and creates nothing for those entries, so access stays closed. Putting
@@ -50,21 +62,28 @@ Add service support to the PAP adapter, without changing any caller.
     `deletePolicy(String orderId, ServicePolicy policy)`. They dispatch to `papClient.createPolicy` /
     `deletePolicyByUid` when `serviceId == null`, and to `serviceClient.createServicePolicy(serviceId, ...)` /
     `deleteServicePolicyByUid(serviceId, fullId)` otherwise.
+  - Service-scoped create: first `serviceClient.getService(serviceId)`; only on success call `createServicePolicy`
+    (see *Missing service*).
+  - Service-scoped delete: after `deleteServicePolicyByUid`, call `papClient.getPolicyByUid(fullId)` and succeed only
+    on 404 (see *Deletion*).
   - Keep the existing `Map` overloads as thin delegates (`new ServicePolicy(null, policy)`), so that
     `PapProductOrderHandler` and `ContractManagementController` still compile unchanged.
   - Uid rewriting (`<uid>-<orderId>`), assignee injection and the deferred error signalling stay identical for
     both paths.
-  - For a service-scoped create, map a 404 `HttpClientResponseException` to
-    `PapException(PAP_SERVICE_NOT_FOUND, "The PAP has no service %s for policy %s.")`. Map every other error to
-    `PAP_REJECTED_POLICY`, with the service id in the message.
+  - For a service-scoped create, map a 404 `HttpClientResponseException` from `getService` (or, as a fallback, from
+    `createServicePolicy`) to `PapException(PAP_SERVICE_NOT_FOUND, "The PAP has no service %s for policy %s.")`.
+    Map every other error to `PAP_REJECTED_POLICY`, with the service id in the message.
   - Use named constants for message templates. Add no new Javadoc beyond the one-liners on the new public methods.
 - `src/test/java/org/fiware/iam/pap/PAPAdapterTest.java`: write parameterized tests (`@MethodSource`) over
   main vs. service. Cover these cases:
   - the right client and method are called with the rewritten uid and the assignee;
   - the main client is never called for a service policy, and the service client never for a main one;
-  - a 404 on a service create gives `PAP_SERVICE_NOT_FOUND`;
-  - other errors give `PAP_REJECTED_POLICY`;
-  - delete uses `deleteServicePolicyByUid(serviceId, "<uid>-<orderId>")`.
+  - a 404 from `getService` gives `PAP_SERVICE_NOT_FOUND` and `createServicePolicy` is never called;
+  - a 404 from `createServicePolicy` (after a successful `getService`) also gives `PAP_SERVICE_NOT_FOUND`;
+  - other errors (from `getService` or the create) give `PAP_REJECTED_POLICY`;
+  - delete uses `deleteServicePolicyByUid(serviceId, "<uid>-<orderId>")`, then `getPolicyByUid("<uid>-<orderId>")`;
+  - delete verification: a 404 lookup succeeds; a 200 lookup (policy still there, e.g. under another service) gives
+    `PAP_REJECTED_POLICY`; a main-path delete never does the lookup.
 
 **Acceptance:** `mvn test` passes, and existing behaviour for main policies is unchanged.
 
@@ -154,7 +173,9 @@ and deleted exactly as before.
   It must state:
   - policies without a service id go to the main `/policy`;
   - the service must already exist at the ODRL-PAP, otherwise the order fails with `pap_service_not_found`;
-  - deletion uses the same service;
+  - deletion uses the service named in the catalog at stop time; if an entry was moved to another service while
+    orders are active, the stop fails with `pap_rejected_policy` and the old policy stays at the PAP until it is
+    removed by hand;
   - both the local and the remote CM must run this version for `servicePolicies` to be applied.
 - `AGENTS.md`: extend the `pap/` line by one phrase (main vs. `/service/{id}/policy`, via `domain/ServicePolicy`).
 
@@ -173,11 +194,18 @@ is rejected, and the docs match the implemented behaviour.
   1. creates a service at the PAP (`POST :8088/service`);
   2. creates a product specification whose `authorizationPolicy` holds a service entry, plus an offering and a
      completed order;
-  3. asserts with Awaitility that `GET /service/{id}/policy/odrl/<uid>-<orderId>` exists, and that
-     `GET /policy/odrl/<uid>-<orderId>` does not;
-  4. stops the order and asserts the service policy is gone.
+  3. asserts with Awaitility that `GET /service/{id}/policy/odrl/<uid>-<orderId>` exists. (Do not assert that
+     `GET /policy/odrl/<uid>-<orderId>` is absent: that lookup is global in the PAP and finds service policies too.)
+  4. stops the order and asserts with the unscoped `GET /policy/odrl/<uid>-<orderId>` that the policy is gone.
 
-  Add a second case: an order whose service does not exist at the PAP does not create the policy.
+  Add a second case: an order whose service does not exist at the PAP does not create the policy. Assert absence
+  with the unscoped `GET /policy/odrl/<uid>-<orderId>` (404). A service-scoped lookup answers 404 whenever the
+  service is missing, so it would pass even if the orphan described under *Missing service* existed.
+
+  Add a third case for *Deletion*: after the order is completed under service A, change the product specification
+  so the entry names another existing service B, then stop the order. Assert that the unscoped lookup still finds
+  the policy (the PAP ignored the delete under B) and, where the IT can observe it, that CM did not report the stop
+  as successful. The `PAP_REJECTED_POLICY` signal itself is covered by the Step 1 unit test.
   The ITs have no GET-based PAP assertions yet (`ContractManagementIT` only embeds policy JSON), so add a small
   PAP lookup helper (status of `GET` on a policy path, via Unirest like the other IT calls). Otherwise follow the
   existing constant style of the IT. Use no magic strings, only named constants.
