@@ -123,7 +123,7 @@ public abstract class ContractManagementIT {
     private static final String SERVICE_ID_PARAM = "serviceId";
     // the PAP looks policies up by uid across the main path and all services
     private static final String PAP_POLICY_LOOKUP_PATH = "/policy/odrl/{" + UID_PARAM + "}";
-    private static final String PAP_SERVICE_POLICY_LOOKUP_PATH = "/service/{" + SERVICE_ID_PARAM + "}/policy/odrl/{" + UID_PARAM + "}";
+    private static final String PAP_SERVICE_POLICY_PATH = "/service/{" + SERVICE_ID_PARAM + "}/policy/odrl/{" + UID_PARAM + "}";
     private static final long POLICY_TIMEOUT_MINUTES = 1;
     // how long a policy that must survive a stop is watched after the stop was processed
     private static final long POLICY_RETAINED_SECONDS = 10;
@@ -301,12 +301,20 @@ public abstract class ContractManagementIT {
         Awaitility.await("The stop should have been handled.")
                 .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
                 .until(() -> tilCredentialsRevoked(consumerDid));
-        // the PAP ignores a delete under a service the policy does not belong to
-        Awaitility.await("The policy should still exist under the first service.")
-                .during(POLICY_RETAINED_SECONDS, TimeUnit.SECONDS)
+        try {
+            // the PAP ignores a delete under a service the policy does not belong to
+            Awaitility.await("The policy should still exist under the first service.")
+                    .during(POLICY_RETAINED_SECONDS, TimeUnit.SECONDS)
+                    .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                    .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.OK
+                            && papServicePolicyStatus(createdUnder, orderPolicyUid) == HttpStatus.OK);
+        } finally {
+            // the leftover would stay at the shared PAP and make every redelivery of the stop fail
+            deletePapServicePolicy(createdUnder, orderPolicyUid);
+        }
+        Awaitility.await("The leftover policy should have been removed.")
                 .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
-                .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.OK
-                        && papServicePolicyStatus(createdUnder, orderPolicyUid) == HttpStatus.OK);
+                .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.NOT_FOUND);
     }
 
     @DisplayName("Test Contract Negotiation with Rainbow.")
@@ -810,11 +818,19 @@ public abstract class ContractManagementIT {
     }
 
     private int papServicePolicyStatus(String serviceId, String uid) {
-        return Unirest.get(testConfiguration.getOdrlPapHost() + PAP_SERVICE_POLICY_LOOKUP_PATH)
+        return Unirest.get(testConfiguration.getOdrlPapHost() + PAP_SERVICE_POLICY_PATH)
                 .routeParam(SERVICE_ID_PARAM, serviceId)
                 .routeParam(UID_PARAM, uid)
                 .asString()
                 .getStatus();
+    }
+
+    private void deletePapServicePolicy(String serviceId, String uid) {
+        HttpResponse<String> response = Unirest.delete(testConfiguration.getOdrlPapHost() + PAP_SERVICE_POLICY_PATH)
+                .routeParam(SERVICE_ID_PARAM, serviceId)
+                .routeParam(UID_PARAM, uid)
+                .asString();
+        log.info("Clean up result for {} under service {} is {}", uid, serviceId, response.getStatus());
     }
 
     private boolean tilCredentialsRevoked(String did) {
