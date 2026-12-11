@@ -856,6 +856,51 @@ An example specification would look like:
   }
 ```
 
+Characteristics of type ```authorizationPolicy``` hold ODRL policies, which are created at the ODRL-PAP (schema: [policyCharacteristic.json](schemas/odrl/policyCharacteristic.json)).
+A value is a policy, a service entry ```{"serviceId": "<id>", "policy": {...}}```, or a list of both. Any element that contains ```serviceId``` counts as a service entry:
+
+- A policy without a service id is created at the PAP's main ```/policy``` path. This is the same as in earlier versions.
+- A service entry is created at ```/service/<serviceId>/policy```. The service must already exist at the ODRL-PAP. Contract Management does not create it, and the order fails with ```pap_service_not_found``` if it is missing. A service entry without a non-blank ```serviceId``` or without an object ```policy``` fails with ```invalid_service_policy```.
+- When an order stops, the policy is deleted under the service that the catalog names at that time. If an entry was moved to a different service, or from the main path to a service, while orders were still active, the stop fails with ```pap_rejected_policy```. The old policy then stays at the PAP until someone removes it by hand. A move from a service to the main path is harmless: the main-path delete removes the policy by its id, whatever service it is under.
+- If the order is handed to a remote Contract Management, the service entries are sent in the ```servicePolicies``` field of the order event. Both the local and the remote Contract Management must run a version with service support, or these entries are not applied. A remote instance that has not been upgraded ignores them, so no access is opened there.
+
+An example characteristic with one policy for the main path and one for the service ```my-service```:
+```json
+{
+  "id": "authorizationPolicy",
+  "name": "Authorization Policy",
+  "valueType": "authorizationPolicy",
+  "productSpecCharacteristicValue": [
+    {
+      "isDefault": true,
+      "value": [
+        {
+          "@type": "odrl:Policy",
+          "odrl:uid": "https://mp-operation.org/policy/common/k8s-small",
+          "odrl:permission": {
+            "odrl:assigner": "https://www.mp-operation.org/",
+            "odrl:target": "k8s-small",
+            "odrl:action": "odrl:use"
+          }
+        },
+        {
+          "serviceId": "my-service",
+          "policy": {
+            "@type": "odrl:Policy",
+            "odrl:uid": "https://mp-operation.org/policy/my-service/k8s-small",
+            "odrl:permission": {
+              "odrl:assigner": "https://www.mp-operation.org/",
+              "odrl:target": "k8s-small",
+              "odrl:action": "odrl:use"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
 ## License
 
 Trusted-Issuers-List is licensed under the MIT License. See LICENSE for the full license text.

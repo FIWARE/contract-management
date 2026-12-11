@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "servicePolicy.json",
+  "title": "Service Policy",
+  "description": "An ODRL Policy to be created under a service of the ODRL-PAP instead of the main policy path.",
+  "type": "object",
+  "properties": {
+    "serviceId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Id of the ODRL-PAP service the policy belongs to. The service has to exist already."
+    },
+    "policy": {
+      "$ref": "./policy.json"
+    }
+  },
+  "required": ["serviceId", "policy"],
+  "additionalProperties": false
+}
