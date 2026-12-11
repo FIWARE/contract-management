@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micronaut.http.HttpResponse;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.domain.ContractManagement;
+import org.fiware.iam.domain.ServicePolicy;
+import org.fiware.iam.exception.FailureReason;
 import org.fiware.iam.exception.TMForumException;
 import org.fiware.iam.tmforum.productcatalog.api.ProductOfferingApiClient;
 import org.fiware.iam.tmforum.productcatalog.api.ProductSpecificationApiClient;
@@ -32,6 +34,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import reactor.core.publisher.Mono;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -39,6 +42,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Matchers.any;
 import static org.mockito.Matchers.eq;
 import static org.mockito.Mockito.mock;
@@ -69,6 +73,12 @@ class PolicyResolverTest {
 	private static final String SERVICE_ID = "urn:ngsi-ld:service-specification:service";
 	private static final String SERVICE_POLICY_ID = "https://mp-operation.org/policy/service";
 	private static final String PROVIDER_ROLE = "provider";
+	private static final String PAP_SERVICE_ID = "pap-service";
+	private static final String OTHER_PAP_SERVICE_ID = "other-pap-service";
+	private static final String SERVICE_ID_KEY = "serviceId";
+	private static final String SERVICE_POLICY_KEY = "policy";
+	private static final Map<String, Object> PLAIN_POLICY = Map.of("odrl:uid", POLICY_ID);
+	private static final Map<String, Object> SERVICE_POLICY = Map.of("odrl:uid", SERVICE_POLICY_ID);
 
 	private ProductOfferingApiClient productOfferingApiClient;
 	private ProductSpecificationApiClient productSpecificationApiClient;
@@ -149,7 +159,7 @@ class PolicyResolverTest {
 
 		assertNotNull(configs);
 		assertEquals(1, configs.get(0).policies().size(), "The single policy object should have been read.");
-		assertEquals(POLICY_ID, configs.get(0).policies().get(0).get("odrl:uid"));
+		assertEquals(POLICY_ID, configs.get(0).policies().get(0).policy().get("odrl:uid"));
 	}
 
 	@Test
@@ -259,7 +269,7 @@ class PolicyResolverTest {
 
 		assertNotNull(configs);
 		assertEquals(1, configs.size());
-		assertEquals(POLICY_ID, configs.get(0).policies().get(0).get("odrl:uid"));
+		assertEquals(POLICY_ID, configs.get(0).policies().get(0).policy().get("odrl:uid"));
 	}
 
 	@Test
@@ -361,7 +371,7 @@ class PolicyResolverTest {
 
 		assertNotNull(configs);
 		assertEquals(1, configs.get(0).policies().size(), "Only the product policy should be resolved.");
-		assertEquals(POLICY_ID, configs.get(0).policies().get(0).get("odrl:uid"));
+		assertEquals(POLICY_ID, configs.get(0).policies().get(0).policy().get("odrl:uid"));
 	}
 
 	@Test
@@ -377,7 +387,7 @@ class PolicyResolverTest {
 				.block();
 
 		assertNotNull(configs);
-		List<String> uids = configs.get(0).policies().stream().map(policy -> (String) policy.get("odrl:uid")).toList();
+		List<String> uids = configs.get(0).policies().stream().map(entry -> (String) entry.policy().get("odrl:uid")).toList();
 		assertEquals(List.of(POLICY_ID, SERVICE_POLICY_ID), uids,
 				"The product policy and the service policy should both be applied.");
 	}
@@ -398,7 +408,7 @@ class PolicyResolverTest {
 
 		assertNotNull(configs);
 		assertEquals(1, configs.get(0).policies().size());
-		assertEquals(SERVICE_POLICY_ID, configs.get(0).policies().get(0).get("odrl:uid"));
+		assertEquals(SERVICE_POLICY_ID, configs.get(0).policies().get(0).policy().get("odrl:uid"));
 	}
 
 	@Test
@@ -432,6 +442,13 @@ class PolicyResolverTest {
 				"Two different policies claiming one uid must not be installed.");
 		assertEquals(true, exception.getMessage().contains(POLICY_ID),
 				"The message should name the conflicting uid.");
+		assertTrue(exception.getMessage().contains(
+						placements(PolicyResolver.MAIN_POLICY_LABEL, PolicyResolver.MAIN_POLICY_LABEL)),
+				"The message should name both placements of the uid: " + exception.getMessage());
+	}
+
+	private static String placements(String known, String conflicting) {
+		return "(%s vs. %s)".formatted(known, conflicting);
 	}
 
 	@Test
@@ -479,6 +496,103 @@ class PolicyResolverTest {
 		assertNotNull(configs);
 		assertEquals(2, configs.get(0).policies().size());
 		verify(organizationResolver).getContractManagement(SERVICE_PROVIDER_ORG_ID);
+	}
+
+	private static Map<String, Object> serviceEntry(Object serviceId, Object policy) {
+		// HashMap, because Map.of rejects the null values some invalid entries carry
+		Map<String, Object> entry = new HashMap<>();
+		entry.put(SERVICE_ID_KEY, serviceId);
+		entry.put(SERVICE_POLICY_KEY, policy);
+		return entry;
+	}
+
+	private static Stream<Arguments> validPolicyValues() {
+		return Stream.of(
+				Arguments.of("a plain policy belongs to the main policy set",
+						PLAIN_POLICY,
+						List.of(new ServicePolicy(null, PLAIN_POLICY))),
+				Arguments.of("a service entry is unwrapped and keeps its service",
+						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
+						List.of(new ServicePolicy(PAP_SERVICE_ID, SERVICE_POLICY))),
+				Arguments.of("plain policies and service entries mix in one characteristic",
+						List.of(PLAIN_POLICY, serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY)),
+						List.of(new ServicePolicy(null, PLAIN_POLICY), new ServicePolicy(PAP_SERVICE_ID, SERVICE_POLICY))));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("validPolicyValues")
+	void getAuthorizationPolicy_readsServiceEntries(String description, Object value, List<ServicePolicy> expected) {
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		mockSpecification(specificationWithPolicyValue(value));
+
+		List<PolicyResolver.PolicyConfig> configs = policyResolver
+				.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD))
+				.block();
+
+		assertNotNull(configs);
+		assertEquals(expected, configs.get(0).policies());
+	}
+
+	private static Stream<Arguments> invalidServiceEntries() {
+		return Stream.of(
+				Arguments.of("without policy", Map.of(SERVICE_ID_KEY, PAP_SERVICE_ID)),
+				Arguments.of("with a policy that is no object", serviceEntry(PAP_SERVICE_ID, POLICY_ID)),
+				Arguments.of("with a null serviceId", serviceEntry(null, SERVICE_POLICY)),
+				Arguments.of("with a blank serviceId", serviceEntry(" ", SERVICE_POLICY)),
+				Arguments.of("with a non-string serviceId", serviceEntry(42, SERVICE_POLICY)));
+	}
+
+	@ParameterizedTest(name = "a service entry {0} fails the resolution")
+	@MethodSource("invalidServiceEntries")
+	void getAuthorizationPolicy_invalidServiceEntryFailsTheResolution(String description, Map<String, Object> entry) {
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		mockSpecification(specificationWithPolicyValue(List.of(PLAIN_POLICY, entry)));
+
+		TMForumException exception = assertThrows(TMForumException.class,
+				() -> policyResolver.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD)).block());
+		assertEquals(FailureReason.INVALID_SERVICE_POLICY, exception.getReason());
+	}
+
+	private static Stream<Arguments> composedServiceEntries() {
+		return Stream.of(
+				Arguments.of("the same entry in two parts is applied once",
+						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
+						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
+						List.of(new ServicePolicy(PAP_SERVICE_ID, SERVICE_POLICY)), null, null),
+				Arguments.of("the same uid under two services conflicts",
+						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
+						serviceEntry(OTHER_PAP_SERVICE_ID, SERVICE_POLICY),
+						null, FailureReason.CONFLICTING_POLICIES, placements(PAP_SERVICE_ID, OTHER_PAP_SERVICE_ID)),
+				Arguments.of("the same uid under a service and the main policy set conflicts",
+						serviceEntry(PAP_SERVICE_ID, SERVICE_POLICY),
+						SERVICE_POLICY,
+						null, FailureReason.CONFLICTING_POLICIES,
+						placements(PAP_SERVICE_ID, PolicyResolver.MAIN_POLICY_LABEL)));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("composedServiceEntries")
+	void getAuthorizationPolicy_aggregatesServiceEntriesOfTheComposition(String description, Object productValue,
+			Object serviceValue, List<ServicePolicy> expected, FailureReason expectedFailure, String expectedPlacements) {
+		generalProperties.setEnableSpecificationComposition(true);
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		mockSpecification(specificationWithPolicyValue(productValue)
+				.serviceSpecification(List.of(new ServiceSpecificationRefVO().id(SERVICE_ID))));
+		mockService(serviceWithPolicyValue(serviceValue));
+
+		if (expectedFailure != null) {
+			TMForumException exception = assertThrows(TMForumException.class,
+					() -> policyResolver.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD)).block());
+			assertEquals(expectedFailure, exception.getReason());
+			assertTrue(exception.getMessage().contains(expectedPlacements),
+					"The message should name both placements of the uid: " + exception.getMessage());
+			return;
+		}
+		List<PolicyResolver.PolicyConfig> configs = policyResolver
+				.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD))
+				.block();
+		assertNotNull(configs);
+		assertEquals(expected, configs.get(0).policies());
 	}
 
 	private ServiceSpecificationVO serviceWithPolicy(String policyId) {

@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.domain.ContractManagement;
+import org.fiware.iam.domain.ServicePolicy;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import org.fiware.iam.exception.FailureReason;
@@ -56,6 +57,9 @@ import java.util.stream.Stream;
  * different policies claiming the same {@code odrl:uid} are a hard error, because the ODRL-PAP keys
  * an installed policy by that uid plus the order id and would otherwise silently keep one of the
  * two.
+ * <p>
+ * An element {@code {"serviceId": <id>, "policy": {...}}} of the characteristic names the ODRL-PAP service the
+ * policy belongs to; a plain policy element belongs to the main policy set.
  */
 @Requires(condition = GeneralProperties.TmForumCondition.class)
 @Singleton
@@ -69,9 +73,13 @@ public class PolicyResolver {
     private static final String SPECIFICATION_NOT_RESOLVABLE = "The product specification %s referenced by offering %s could not be resolved.";
     private static final String PROVIDER_NOT_RESOLVABLE = "The contract-management of provider %s referenced by product specification %s could not be resolved.";
     private static final String QUOTE_NOT_RESOLVABLE = "The quote %s referenced by the order could not be resolved.";
-    private static final String CONFLICTING_POLICIES = "The composition of specification %s contains two different policies claiming the uid %s. Refusing to install either of them.";
+    private static final String CONFLICTING_POLICIES = "The composition of specification %s contains two different entries claiming the uid %s (%s vs. %s). Refusing to install either of them.";
     private static final String CONFLICTING_PROVIDERS = "The composition of specification %s declares more than one provider: %s. Composition across providers is not supported.";
+    private static final String INVALID_SERVICE_POLICY = "A service entry of the %s characteristic needs a non-blank string '%s' and an object '%s'; got serviceId %s with keys %s.";
     private static final String ODRL_UID_KEY = "odrl:uid";
+    private static final String SERVICE_ID_KEY = "serviceId";
+    private static final String SERVICE_POLICY_KEY = "policy";
+    static final String MAIN_POLICY_LABEL = "<main>";
     private static final TypeReference<Map<String, Object>> POLICY_TYPE = new TypeReference<>() {
     };
 
@@ -187,9 +195,10 @@ public class PolicyResolver {
 
     private Mono<PolicyConfig> toPolicyConfig(SpecificationGraphResolver.SpecificationGraph graph,
             String specificationId) {
-        List<Map<String, Object>> policies = aggregatePolicies(graph, specificationId);
+        List<ServicePolicy> policies = aggregatePolicies(graph, specificationId);
         log.debug("Specification {} configures the policies {}.", specificationId,
-                policies.stream().map(policy -> policy.getOrDefault(ODRL_UID_KEY, "<no uid>")).toList());
+                policies.stream().map(entry -> "%s@%s".formatted(
+                        entry.policy().getOrDefault(ODRL_UID_KEY, "<no uid>"), placementOf(entry))).toList());
         return governingProvider(graph, specificationId)
                 .map(id -> organizationResolver.getContractManagement(id)
                         .map(cm -> new PolicyConfig(cm, policies))
@@ -205,33 +214,38 @@ public class PolicyResolver {
      * The first matching characteristic is read <i>per specification</i>, so a composed product
      * contributes one policy configuration per part rather than only the first one found. Identical
      * policies are de-duplicated silently - a service specification shared by several parts of the
-     * same product is normal.
+     * same product is normal. Entries are only identical if policy and service match.
      *
      * @param graph           the resolved composition
      * @param specificationId the ordered specification, for the error message
      * @return the effective policies of the product
-     * @throws TMForumException if two different policies claim the same {@code odrl:uid}
+     * @throws TMForumException if two different policies, or one policy under two services, claim the same
+     *                          {@code odrl:uid}
      */
-    private List<Map<String, Object>> aggregatePolicies(SpecificationGraphResolver.SpecificationGraph graph,
+    private List<ServicePolicy> aggregatePolicies(SpecificationGraphResolver.SpecificationGraph graph,
             String specificationId) {
-        List<Map<String, Object>> policies = graph.nodes()
+        List<ServicePolicy> policies = graph.nodes()
                 .stream()
                 .map(SpecificationGraphResolver.SpecificationNode::characteristics)
                 .map(this::getAuthorizationPolicyFrom)
                 .flatMap(List::stream)
                 .toList();
 
-        Map<Object, Map<String, Object>> byUid = new LinkedHashMap<>();
-        policies.forEach(policy -> {
+        Map<Object, ServicePolicy> byUid = new LinkedHashMap<>();
+        policies.forEach(entry -> {
             // a policy without a uid cannot be keyed by one - it is then only de-duplicated against
             // an identical copy of itself, and the ODRL-PAP rejects it later on anyway
-            Object uid = policy.getOrDefault(ODRL_UID_KEY, policy);
-            Map<String, Object> known = byUid.putIfAbsent(uid, policy);
-            if (known != null && !known.equals(policy)) {
-                throw new TMForumException(FailureReason.CONFLICTING_POLICIES, CONFLICTING_POLICIES.formatted(specificationId, uid));
+            Object uid = entry.policy().getOrDefault(ODRL_UID_KEY, entry);
+            ServicePolicy known = byUid.putIfAbsent(uid, entry);
+            if (known != null && !known.equals(entry)) {
+                throw new TMForumException(FailureReason.CONFLICTING_POLICIES, CONFLICTING_POLICIES.formatted(specificationId, uid, placementOf(known), placementOf(entry)));
             }
         });
         return List.copyOf(byUid.values());
+    }
+
+    private static String placementOf(ServicePolicy entry) {
+        return Optional.ofNullable(entry.serviceId()).orElse(MAIN_POLICY_LABEL);
     }
 
     /**
@@ -305,7 +319,7 @@ public class PolicyResolver {
                 .toList());
     }
 
-    private List<Map<String, Object>> getAuthorizationPolicyFromPSC(List<ProductSpecificationCharacteristicVO> pscList) {
+    private List<ServicePolicy> getAuthorizationPolicyFromPSC(List<ProductSpecificationCharacteristicVO> pscList) {
         return getAuthorizationPolicyFrom(CharacteristicValues.ofProductSpecification(pscList));
     }
 
@@ -318,11 +332,32 @@ public class PolicyResolver {
      * @param characteristics the characteristics of one or more specifications
      * @return the configured policies, empty if none is configured
      */
-    private List<Map<String, Object>> getAuthorizationPolicyFrom(
+    private List<ServicePolicy> getAuthorizationPolicyFrom(
             List<CharacteristicValues.Characteristic> characteristics) {
         return CharacteristicValues.byValueType(characteristics, AUTHORIZATION_POLICY_KEY)
                 .map(characteristic -> CharacteristicValues.flatten(objectMapper, characteristic, POLICY_TYPE))
-                .orElseGet(List::of);
+                .orElseGet(List::of)
+                .stream()
+                .map(PolicyResolver::toServicePolicy)
+                .toList();
+    }
+
+    /**
+     * Map one characteristic element to a policy; an element carrying {@code serviceId} is a service entry.
+     *
+     * @throws TMForumException if a service entry lacks a non-blank string serviceId or an object policy
+     */
+    @SuppressWarnings("unchecked")
+    private static ServicePolicy toServicePolicy(Map<String, Object> element) {
+        if (!element.containsKey(SERVICE_ID_KEY)) {
+            return new ServicePolicy(null, element);
+        }
+        if (element.get(SERVICE_ID_KEY) instanceof String serviceId && !serviceId.isBlank()
+                && element.get(SERVICE_POLICY_KEY) instanceof Map<?, ?> policy) {
+            return new ServicePolicy(serviceId, (Map<String, Object>) policy);
+        }
+        throw new TMForumException(FailureReason.INVALID_SERVICE_POLICY, INVALID_SERVICE_POLICY.formatted(
+                AUTHORIZATION_POLICY_KEY, SERVICE_ID_KEY, SERVICE_POLICY_KEY, element.get(SERVICE_ID_KEY), element.keySet()));
     }
 
     private static PolicyConfig emptyConfig() {
@@ -347,8 +382,8 @@ public class PolicyResolver {
      * responsible for enforcing them.
      *
      * @param contractManagement the responsible contract-management, local unless the provider declares one
-     * @param policies           the configured ODRL policies, possibly empty
+     * @param policies           the configured ODRL policies with their PAP service, possibly empty
      */
-    public record PolicyConfig(ContractManagement contractManagement, List<Map<String, Object>> policies) {
+    public record PolicyConfig(ContractManagement contractManagement, List<ServicePolicy> policies) {
     }
 }
