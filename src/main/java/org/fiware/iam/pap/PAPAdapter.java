@@ -48,10 +48,10 @@ public class PAPAdapter {
 	private static final String ID_TEMPLATE = "%s-%s";
 	private static final String REJECTED_POLICY_TEMPLATE = "The PAP rejected policy %s for assignee %s.";
 	private static final String REJECTED_SERVICE_POLICY_TEMPLATE = "The PAP rejected policy %s for assignee %s under service %s.";
-	private static final String SERVICE_NOT_FOUND_TEMPLATE = "The PAP has no service %s for policy %s.";
+	private static final String SERVICE_NOT_FOUND_TEMPLATE = "The PAP has no service %s for policy %s. Create the service at the PAP or correct the serviceId in the product specification.";
 	private static final String NOT_DELETED_TEMPLATE = "The PAP could not delete policy %s.";
 	private static final String NOT_DELETED_FROM_SERVICE_TEMPLATE = "The PAP could not delete policy %s under service %s.";
-	private static final String STILL_PRESENT_TEMPLATE = "Policy %s is still present at the PAP after deleting it under service %s, it may belong to another service.";
+	private static final String STILL_PRESENT_TEMPLATE = "Policy %s is still present at the PAP after deleting it under service %s; it probably lives under another service. Remove it with DELETE /policy/odrl/%s at the PAP.";
 
 	private final PolicyApiClient papClient;
 	private final ServiceApiClient serviceClient;
@@ -112,7 +112,7 @@ public class PAPAdapter {
 			// whether it is gone; that lookup is authoritative, so a 404 on the delete itself is not a failure either
 			Mono<Boolean> verifyGone = requireSuccess(() -> papClient.getPolicyByUid(fullId))
 					.<Boolean>flatMap(stillPresent -> Mono.error(new PapException(FailureReason.PAP_REJECTED_POLICY,
-							STILL_PRESENT_TEMPLATE.formatted(fullId, serviceId))))
+							STILL_PRESENT_TEMPLATE.formatted(fullId, serviceId, fullId))))
 					.onErrorResume(PAPAdapter::isNotFound, e -> {
 						log.debug("The PAP deleted policy {} under service {}.", fullId, serviceId);
 						return Mono.just(true);
