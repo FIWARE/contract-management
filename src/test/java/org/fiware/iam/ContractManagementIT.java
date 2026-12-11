@@ -276,7 +276,7 @@ public abstract class ContractManagementIT {
                 .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.NOT_FOUND);
     }
 
-    @DisplayName("A policy moved to another service in the catalog is not silently left in place when the order stops.")
+    @DisplayName("A policy moved to another service in the catalog stays under its original service when the order stops.")
     @Test
     public void testServicePolicyMovedToOtherServiceIsRetained() {
         String createdUnder = createPapService();
