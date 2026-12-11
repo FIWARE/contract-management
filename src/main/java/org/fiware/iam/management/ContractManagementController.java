@@ -11,8 +11,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.fiware.iam.pap.PAPAdapter;
 import org.fiware.iam.cm.api.OrderApi;
 import org.fiware.iam.cm.model.OrderEventVO;
+import org.fiware.iam.cm.model.ServicePolicyVO;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.domain.ContractManagement;
+import org.fiware.iam.domain.ServicePolicy;
+import org.fiware.iam.exception.FailureReason;
 import org.fiware.iam.handlers.OrderAction;
 import org.fiware.iam.http.HttpResponses;
 import org.fiware.iam.til.TrustedIssuersListAdapter;
@@ -24,12 +27,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 @Requires(condition = GeneralProperties.CentralMarketplaceCondition.class)
 @Slf4j
 @Controller("${general.basepath:/}")
 @RequiredArgsConstructor
 public class ContractManagementController implements OrderApi {
+
+    private static final String SERVICE_POLICIES_FIELD = "servicePolicies";
+    private static final String SERVICE_ID_FIELD = "serviceId";
+    private static final String POLICY_FIELD = "policy";
 
     private final TrustedIssuersListAdapter trustedIssuersListAdapter;
     private final PAPAdapter papAdapter;
@@ -40,9 +48,9 @@ public class ContractManagementController implements OrderApi {
         log.info("Order {}: received start from a remote contract management for customer {}.",
                 orderVO.getOrderId(), orderVO.getCustomerId());
 
-        List<Mono<Boolean>> creationResults = Optional.ofNullable(orderVO.getPolicies()).orElse(List.of())
+        List<Mono<Boolean>> creationResults = toServicePolicies(orderVO)
                 .stream()
-                .map(policy -> papAdapter.createPolicy(orderVO.getCustomerId(), orderVO.getOrderId(), policy.getAdditionalProperties()))
+                .map(policy -> papAdapter.createPolicy(orderVO.getCustomerId(), orderVO.getOrderId(), policy))
                 .toList();
         List<CredentialsVO> credentialsVOS = Optional.ofNullable(orderVO.getCredentialsConfig()).orElse(List.of())
                 .stream().map(cmMapper::map).toList();
@@ -63,9 +71,9 @@ public class ContractManagementController implements OrderApi {
         String orderId = orderStopEventVO.getOrderId();
         String issuerId = orderStopEventVO.getCustomerId();
         log.info("Order {}: received stop from a remote contract management for customer {}.", orderId, issuerId);
-        List<Mono<Boolean>> policyDeleteResults = Optional.ofNullable(orderStopEventVO.getPolicies()).orElse(List.of())
+        List<Mono<Boolean>> policyDeleteResults = toServicePolicies(orderStopEventVO)
                 .stream()
-                .map(odrlPolicyJsonVO -> papAdapter.deletePolicy(orderId, odrlPolicyJsonVO.getAdditionalProperties()))
+                .map(policy -> papAdapter.deletePolicy(orderId, policy))
                 .toList();
         // what has to be revoked is what was granted, which the trusted-issuers-list records under
         // the order's id - the credentials in the event are not needed for it
@@ -75,6 +83,36 @@ public class ContractManagementController implements OrderApi {
         successList.add(issuerDenyResult);
 
         return toResponse(orderId, OrderAction.STOP, successList);
+    }
+
+    // called before the trusted-issuers-list is touched, so an invalid entry cannot leave a partial order behind
+    private static List<ServicePolicy> toServicePolicies(OrderEventVO orderEvent) {
+        return Stream.concat(
+                        Optional.ofNullable(orderEvent.getPolicies()).orElse(List.of()).stream()
+                                .map(policy -> new ServicePolicy(null, policy.getAdditionalProperties())),
+                        Optional.ofNullable(orderEvent.getServicePolicies()).orElse(List.of()).stream()
+                                .map(servicePolicy -> toServicePolicy(orderEvent.getOrderId(), servicePolicy)))
+                .toList();
+    }
+
+    private static ServicePolicy toServicePolicy(String orderId, ServicePolicyVO servicePolicy) {
+        if (servicePolicy == null) {
+            throw invalidServicePolicy(orderId, "contains an empty entry");
+        }
+        String serviceId = servicePolicy.getServiceId();
+        if (serviceId == null || serviceId.isBlank()) {
+            throw invalidServicePolicy(orderId, "contains an entry without a %s".formatted(SERVICE_ID_FIELD));
+        }
+        // the generated model defaults a missing policy to an empty one
+        if (servicePolicy.getPolicy() == null || servicePolicy.getPolicy().getAdditionalProperties() == null) {
+            throw invalidServicePolicy(orderId, "contains an entry for service %s without a %s".formatted(serviceId, POLICY_FIELD));
+        }
+        return new ServicePolicy(serviceId, servicePolicy.getPolicy().getAdditionalProperties());
+    }
+
+    private static IllegalArgumentException invalidServicePolicy(String orderId, String problem) {
+        return new IllegalArgumentException(FailureReason.INVALID_SERVICE_POLICY.format(
+                "Order %s: %s %s.".formatted(orderId, SERVICE_POLICIES_FIELD, problem)));
     }
 
     private Mono<HttpResponse<Object>> toResponse(String orderId, OrderAction action, List<Mono<Boolean>> successList) {

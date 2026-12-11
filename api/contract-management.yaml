@@ -49,9 +49,15 @@ components:
           type: string
           example: did:web:my-customer.org
         policies:
+          description: Policies for the main policy path of the ODRL-PAP.
           type: array
           items:
             $ref: '#/components/schemas/OdrlPolicyJson'
+        servicePolicies:
+          description: Policies for a service of the ODRL-PAP, created under /service/{serviceId}/policy.
+          type: array
+          items:
+            $ref: '#/components/schemas/ServicePolicy'
         credentialsConfig:
           type: array
           items:
@@ -62,6 +68,18 @@ components:
     OdrlPolicyJson:
       type: object
       additionalProperties: true
+    ServicePolicy:
+      type: object
+      properties:
+        serviceId:
+          type: string
+          description: Id of the ODRL-PAP service the policy belongs to.
+          example: my-service
+        policy:
+          $ref: '#/components/schemas/OdrlPolicyJson'
+      required:
+        - serviceId
+        - policy
     TimeRange:
       type: object
       properties:
