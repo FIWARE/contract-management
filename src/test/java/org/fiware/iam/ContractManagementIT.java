@@ -37,6 +37,96 @@ public abstract class ContractManagementIT {
     public static final String TEST_PROVIDER_DID = "did:web:provider.io";
     public static final String TEST_SERVICE = "did:some:service";
     public static final String TEST_ENDPOINT = "https://the-service.org";
+    public static final String TEST_POLICY_UID = "https://mp-operation.org/policy/common/type";
+    public static final String TEST_POLICY = """
+            {
+              "@context": {
+                "dc": "http://purl.org/dc/elements/1.1/",
+                "dct": "http://purl.org/dc/terms/",
+                "owl": "http://www.w3.org/2002/07/owl#",
+                "odrl": "http://www.w3.org/ns/odrl/2/",
+                "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+                "skos": "http://www.w3.org/2004/02/skos/core#"
+              },
+              "@id": "%1$s",
+              "odrl:uid": "%1$s",
+              "@type": "odrl:Policy",
+              "odrl:permission": {
+                "odrl:assigner": {
+                  "@id": "https://www.mp-operation.org/"
+                },
+                "odrl:target": {
+                  "@type": "odrl:AssetCollection",
+                  "odrl:source": "urn:asset",
+                  "odrl:refinement": [
+                    {
+                      "@type": "odrl:Constraint",
+                      "odrl:leftOperand": "ngsi-ld:entityType",
+                      "odrl:operator": {
+                        "@id": "odrl:eq"
+                      },
+                      "odrl:rightOperand": "K8SCluster"
+                    }
+                  ]
+                },
+                "odrl:assignee": {
+                  "@type": "odrl:PartyCollection",
+                  "odrl:source": "urn:user",
+                  "odrl:refinement": {
+                    "@type": "odrl:LogicalConstraint",
+                    "odrl:and": [
+                      {
+                        "@type": "odrl:Constraint",
+                        "odrl:leftOperand": {
+                          "@id": "vc:role"
+                        },
+                        "odrl:operator": {
+                          "@id": "odrl:hasPart"
+                        },
+                        "odrl:rightOperand": {
+                          "@value": "OPERATOR",
+                          "@type": "xsd:string"
+                        }
+                      },
+                      {
+                        "@type": "odrl:Constraint",
+                        "odrl:leftOperand": {
+                          "@id": "vc:type"
+                        },
+                        "odrl:operator": {
+                          "@id": "odrl:hasPart"
+                        },
+                        "odrl:rightOperand": {
+                          "@value": "OperatorCredential",
+                          "@type": "xsd:string"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "odrl:action": {
+                  "@id": "odrl:use"
+                }
+              }
+            }""".formatted(TEST_POLICY_UID);
+    // a characteristic element that places the policy under a PAP service
+    private static final String SERVICE_POLICY_ENTRY_TEMPLATE = "{\"serviceId\": \"%s\", \"policy\": %s}";
+    // CM stores each order's copy of a policy under "<policy uid>-<order id>"
+    private static final String ORDER_POLICY_UID_TEMPLATE = "%s-%s";
+    private static final String SERVICE_ID_PREFIX = "it-service-";
+    // the TM Forum API redelivers a failed event forever and each delivery re-grants at the TIL; giving such an order
+    // its own consumer keeps those grants away from the issuers other tests assert on
+    private static final String FAILING_ORDER_CONSUMER_DID_PREFIX = "did:web:failing-order-consumer-";
+    private static final String PAP_SERVICE_PATH = "/service";
+    private static final String PAP_SERVICE_BODY_TEMPLATE = "{\"id\": \"%s\"}";
+    private static final String UID_PARAM = "uid";
+    private static final String SERVICE_ID_PARAM = "serviceId";
+    // the PAP looks policies up by uid across the main path and all services
+    private static final String PAP_POLICY_LOOKUP_PATH = "/policy/odrl/{" + UID_PARAM + "}";
+    private static final String PAP_SERVICE_POLICY_PATH = "/service/{" + SERVICE_ID_PARAM + "}/policy/odrl/{" + UID_PARAM + "}";
+    private static final long POLICY_TIMEOUT_MINUTES = 1;
+    // how long a policy that must survive a stop is watched after the stop was processed
+    private static final long POLICY_RETAINED_SECONDS = 10;
     public final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     protected final TestConfiguration testConfiguration;
@@ -143,6 +233,90 @@ public abstract class ContractManagementIT {
         assertEquals(0, getPolicies().size(), "The policy should have been created.");
     }
 
+    @DisplayName("A service-scoped policy is created under its service and deleted when the order stops.")
+    @Test
+    public void testServicePolicyCreatedAndDeleted() {
+        String serviceId = createPapService();
+        String providerOrganizationID = createProviderOrganization();
+        String consumerOrganizationId = createConsumerOrganization();
+        String productSpecId = createProductSpec(providerOrganizationID, servicePolicyEntry(serviceId));
+        String productOrder = orderProduct(createTestOfferForSpec(Optional.empty(), productSpecId), consumerOrganizationId);
+        completeProductOrder(productOrder);
+        String orderPolicyUid = orderPolicyUid(productOrder);
+
+        Awaitility.await("The policy should have been created under the service.")
+                .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .until(() -> papServicePolicyStatus(serviceId, orderPolicyUid) == HttpStatus.OK);
+
+        changeStateProductOrder(productOrder);
+        Awaitility.await("The policy should have been deleted when the order stopped.")
+                .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.NOT_FOUND);
+    }
+
+    @DisplayName("No policy is created for a service that does not exist at the PAP.")
+    @Test
+    public void testServicePolicyForMissingServiceNotCreated() {
+        // never created at the PAP
+        String serviceId = SERVICE_ID_PREFIX + UUID.randomUUID();
+        String consumerDid = FAILING_ORDER_CONSUMER_DID_PREFIX + UUID.randomUUID();
+        String providerOrganizationID = createProviderOrganization();
+        String consumerOrganizationId = createConsumerOrganization(consumerDid);
+        String productSpecId = createProductSpec(providerOrganizationID, servicePolicyEntry(serviceId));
+        String productOrder = orderProduct(createTestOfferForSpec(Optional.empty(), productSpecId), consumerOrganizationId);
+        completeProductOrder(productOrder);
+
+        // the TIL handler runs alongside the PAP handler, so its grant shows the order was handled
+        assertTilEntry(consumerDid, "MyCredential", TEST_SERVICE, Set.of("Consumer", "Admin"));
+        // the unscoped lookup also finds a policy stored under the missing service
+        String orderPolicyUid = orderPolicyUid(productOrder);
+        Awaitility.await("No policy should have been created for the missing service.")
+                .during(POLICY_RETAINED_SECONDS, TimeUnit.SECONDS)
+                .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.NOT_FOUND);
+    }
+
+    @DisplayName("A policy moved to another service in the catalog stays under its original service when the order stops.")
+    @Test
+    public void testServicePolicyMovedToOtherServiceIsRetained() {
+        String createdUnder = createPapService();
+        String movedTo = createPapService();
+        String consumerDid = FAILING_ORDER_CONSUMER_DID_PREFIX + UUID.randomUUID();
+        String providerOrganizationID = createProviderOrganization();
+        String consumerOrganizationId = createConsumerOrganization(consumerDid);
+        String productSpecId = createProductSpec(providerOrganizationID, servicePolicyEntry(createdUnder));
+        String productOrder = orderProduct(createTestOfferForSpec(Optional.empty(), productSpecId), consumerOrganizationId);
+        completeProductOrder(productOrder);
+        String orderPolicyUid = orderPolicyUid(productOrder);
+
+        Awaitility.await("The policy should have been created under the first service.")
+                .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .until(() -> papServicePolicyStatus(createdUnder, orderPolicyUid) == HttpStatus.OK);
+        assertTilEntry(consumerDid, "MyCredential", TEST_SERVICE, Set.of("Consumer", "Admin"));
+
+        updateProductSpec(productSpecId, providerOrganizationID, servicePolicyEntry(movedTo));
+        changeStateProductOrder(productOrder);
+
+        // the TIL handler runs alongside the PAP handler, so its revocation shows the stop was handled
+        Awaitility.await("The stop should have been handled.")
+                .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .until(() -> tilCredentialsRevoked(consumerDid));
+        try {
+            // the PAP ignores a delete under a service the policy does not belong to
+            Awaitility.await("The policy should still exist under the first service.")
+                    .during(POLICY_RETAINED_SECONDS, TimeUnit.SECONDS)
+                    .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                    .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.OK
+                            && papServicePolicyStatus(createdUnder, orderPolicyUid) == HttpStatus.OK);
+        } finally {
+            // the leftover would stay at the shared PAP and make every redelivery of the stop fail
+            deletePapServicePolicy(createdUnder, orderPolicyUid);
+        }
+        Awaitility.await("The leftover policy should have been removed.")
+                .atMost(POLICY_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .until(() -> papPolicyStatus(orderPolicyUid) == HttpStatus.NOT_FOUND);
+    }
+
     @DisplayName("Test Contract Negotiation with Rainbow.")
     @Test
     public void testContractNegotiation() {
@@ -208,7 +382,7 @@ public abstract class ContractManagementIT {
     private void assertTilEntry(String expectedDid, String expectedCredentialsType, String expectedService, Set<String> expectedValues) {
         JSONObject tilConfig = Awaitility.await()
                 .atMost(1, TimeUnit.MINUTES)
-                .until(() -> getTrustedIssuersListEntry(TEST_CONSUMER_DID), Optional::isPresent)
+                .until(() -> getTrustedIssuersListEntry(expectedDid), Optional::isPresent)
                 .get();
 
         assertEquals(expectedDid, tilConfig.getString("did"), "Trusted Issuer should be properly properly configured");
@@ -489,9 +663,12 @@ public abstract class ContractManagementIT {
     }
 
     private String createTestOffer(Optional<String> priceId, String providerId) {
+        return createTestOfferForSpec(priceId, createProductSpec(providerId, TEST_POLICY));
+    }
+
+    private String createTestOfferForSpec(Optional<String> priceId, String productSpecId) {
         String categoryId = createCategory();
         createProductCatalog(categoryId);
-        String productSpecId = createProductSpec(providerId);
         return createProductOffering(productSpecId, categoryId, priceId);
     }
 
@@ -503,6 +680,10 @@ public abstract class ContractManagementIT {
     }
 
     public String createConsumerOrganization() {
+        return createConsumerOrganization(TEST_CONSUMER_DID);
+    }
+
+    public String createConsumerOrganization(String did) {
 
         Optional<String> optionalId = getResponseId(Unirest.post(testConfiguration.getPartyCatalogHost() + "/tmf-api/party/v4/organization")
                 .header("Content-Type", "application/json")
@@ -516,7 +697,7 @@ public abstract class ContractManagementIT {
                         "            \"value\": \"%s\"\n" +
                         "        }\n" +
                         "    ]\n" +
-                        "}", TEST_CONSUMER_DID)));
+                        "}", did)));
         return optionalId.get();
     }
 
@@ -611,6 +792,54 @@ public abstract class ContractManagementIT {
                 .toList();
     }
 
+    private String createPapService() {
+        String serviceId = SERVICE_ID_PREFIX + UUID.randomUUID();
+        HttpResponse<String> response = Unirest.post(testConfiguration.getOdrlPapHost() + PAP_SERVICE_PATH)
+                .header("Content-Type", "application/json")
+                .body(PAP_SERVICE_BODY_TEMPLATE.formatted(serviceId))
+                .asString();
+        assertTrue(response.isSuccess(), "The PAP service should have been created.");
+        return serviceId;
+    }
+
+    private static String servicePolicyEntry(String serviceId) {
+        return SERVICE_POLICY_ENTRY_TEMPLATE.formatted(serviceId, TEST_POLICY);
+    }
+
+    private static String orderPolicyUid(String orderId) {
+        return ORDER_POLICY_UID_TEMPLATE.formatted(TEST_POLICY_UID, orderId);
+    }
+
+    private int papPolicyStatus(String uid) {
+        return Unirest.get(testConfiguration.getOdrlPapHost() + PAP_POLICY_LOOKUP_PATH)
+                .routeParam(UID_PARAM, uid)
+                .asString()
+                .getStatus();
+    }
+
+    private int papServicePolicyStatus(String serviceId, String uid) {
+        return Unirest.get(testConfiguration.getOdrlPapHost() + PAP_SERVICE_POLICY_PATH)
+                .routeParam(SERVICE_ID_PARAM, serviceId)
+                .routeParam(UID_PARAM, uid)
+                .asString()
+                .getStatus();
+    }
+
+    private void deletePapServicePolicy(String serviceId, String uid) {
+        HttpResponse<String> response = Unirest.delete(testConfiguration.getOdrlPapHost() + PAP_SERVICE_POLICY_PATH)
+                .routeParam(SERVICE_ID_PARAM, serviceId)
+                .routeParam(UID_PARAM, uid)
+                .asString();
+        log.info("Clean up result for {} under service {} is {}", uid, serviceId, response.getStatus());
+    }
+
+    private boolean tilCredentialsRevoked(String did) {
+        return getTrustedIssuersListEntry(did)
+                .map(entry -> entry.optJSONArray("credentials"))
+                .map(credentials -> credentials.length() == 0)
+                .orElse(true);
+    }
+
     private List<ContractAgreementVO> getAgreements() {
         HttpResponse<List> response = Unirest.get(testConfiguration.getProviderRainbowHost() + "/api/v1/contract-negotiation/agreements").asObject(List.class);
         assertTrue(response.isSuccess(), "The agreements should have been returned");
@@ -619,10 +848,23 @@ public abstract class ContractManagementIT {
                 .map(a -> objectMapper.convertValue(a, ContractAgreementVO.class)).toList();
     }
 
-    private String createProductSpec(String providerId) {
+    private String createProductSpec(String providerId, String authorizationPolicy) {
         Optional<String> productSpecId = getResponseId(Unirest.post(testConfiguration.getProductCatalogHost() + "/tmf-api/productCatalogManagement/v4/productSpecification")
                 .header("Content-Type", "application/json")
-                .body("{\n" +
+                .body(productSpecBody(providerId, authorizationPolicy)));
+        assertTrue(productSpecId.isPresent(), "The product spec should have been created.");
+
+        return productSpecId.get();
+    }
+
+    private void updateProductSpec(String productSpecId, String providerId, String authorizationPolicy) {
+        assertTrue(getResponseId(Unirest.patch(testConfiguration.getProductCatalogHost() + "/tmf-api/productCatalogManagement/v4/productSpecification/" + productSpecId)
+                .header("Content-Type", "application/json")
+                .body(productSpecBody(providerId, authorizationPolicy))).isPresent(), "The product spec should have been updated.");
+    }
+
+    private static String productSpecBody(String providerId, String authorizationPolicy) {
+        return "{\n" +
                         "    \"name\": \"Packet Delivery Premium Service Spec\",\n" +
                         "    \"relatedParty\": [\n" +
                         "        {\n" +
@@ -660,76 +902,7 @@ public abstract class ContractManagementIT {
                         "            \"productSpecCharacteristicValue\": [\n" +
                         "                {\n" +
                         "                    \"value\":  " +
-                        "						{\n" +
-                        "              \"@context\": {\n" +
-                        "                \"dc\": \"http://purl.org/dc/elements/1.1/\",\n" +
-                        "                \"dct\": \"http://purl.org/dc/terms/\",\n" +
-                        "                \"owl\": \"http://www.w3.org/2002/07/owl#\",\n" +
-                        "                \"odrl\": \"http://www.w3.org/ns/odrl/2/\",\n" +
-                        "                \"rdfs\": \"http://www.w3.org/2000/01/rdf-schema#\",\n" +
-                        "                \"skos\": \"http://www.w3.org/2004/02/skos/core#\"\n" +
-                        "              },\n" +
-                        "              \"@id\": \"https://mp-operation.org/policy/common/type\",\n" +
-                        "              \"odrl:uid\": \"https://mp-operation.org/policy/common/type\",\n" +
-                        "              \"@type\": \"odrl:Policy\",\n" +
-                        "              \"odrl:permission\": {\n" +
-                        "                \"odrl:assigner\": {\n" +
-                        "                  \"@id\": \"https://www.mp-operation.org/\"\n" +
-                        "                },\n" +
-                        "                \"odrl:target\": {\n" +
-                        "                  \"@type\": \"odrl:AssetCollection\",\n" +
-                        "                  \"odrl:source\": \"urn:asset\",\n" +
-                        "                  \"odrl:refinement\": [\n" +
-                        "                    {\n" +
-                        "                      \"@type\": \"odrl:Constraint\",\n" +
-                        "                      \"odrl:leftOperand\": \"ngsi-ld:entityType\",\n" +
-                        "                      \"odrl:operator\": {\n" +
-                        "                        \"@id\": \"odrl:eq\"\n" +
-                        "                      },\n" +
-                        "                      \"odrl:rightOperand\": \"K8SCluster\"\n" +
-                        "                    }\n" +
-                        "                  ]\n" +
-                        "                },\n" +
-                        "                \"odrl:assignee\": {\n" +
-                        "                  \"@type\": \"odrl:PartyCollection\",\n" +
-                        "                  \"odrl:source\": \"urn:user\",\n" +
-                        "                  \"odrl:refinement\": {\n" +
-                        "                    \"@type\": \"odrl:LogicalConstraint\",\n" +
-                        "                    \"odrl:and\": [\n" +
-                        "                      {\n" +
-                        "                        \"@type\": \"odrl:Constraint\",\n" +
-                        "                        \"odrl:leftOperand\": {\n" +
-                        "                          \"@id\": \"vc:role\"\n" +
-                        "                        },\n" +
-                        "                        \"odrl:operator\": {\n" +
-                        "                          \"@id\": \"odrl:hasPart\"\n" +
-                        "                        },\n" +
-                        "                        \"odrl:rightOperand\": {\n" +
-                        "                          \"@value\": \"OPERATOR\",\n" +
-                        "                          \"@type\": \"xsd:string\"\n" +
-                        "                        }\n" +
-                        "                      },\n" +
-                        "                      {\n" +
-                        "                        \"@type\": \"odrl:Constraint\",\n" +
-                        "                        \"odrl:leftOperand\": {\n" +
-                        "                          \"@id\": \"vc:type\"\n" +
-                        "                        },\n" +
-                        "                        \"odrl:operator\": {\n" +
-                        "                          \"@id\": \"odrl:hasPart\"\n" +
-                        "                        },\n" +
-                        "                        \"odrl:rightOperand\": {\n" +
-                        "                          \"@value\": \"OperatorCredential\",\n" +
-                        "                          \"@type\": \"xsd:string\"\n" +
-                        "                        }\n" +
-                        "                      }\n" +
-                        "                    ]\n" +
-                        "                  }\n" +
-                        "                },\n" +
-                        "                \"odrl:action\": {\n" +
-                        "                  \"@id\": \"odrl:use\"\n" +
-                        "                }\n" +
-                        "              }\n" +
-                        "            },\n" +
+                        authorizationPolicy + ",\n" +
                         "                    \"isDefault\": true\n" +
                         "                }" +
                         "			]\n" +
@@ -768,10 +941,7 @@ public abstract class ContractManagementIT {
                         "			]\n" +
                         "        }\n" +
                         "    ]\n" +
-                        "}"));
-        assertTrue(productSpecId.isPresent(), "The product spec should have been created.");
-
-        return productSpecId.get();
+                        "}";
     }
 
     private String createProductSpecWithoutPolicy(String providerId) {
