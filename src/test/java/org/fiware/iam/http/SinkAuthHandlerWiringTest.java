@@ -4,6 +4,7 @@ import io.micronaut.context.ApplicationContext;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.fiware.iam.dataspace.EventDelivery;
+import org.fiware.iam.management.RemoteContractManagementClient;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,8 +22,10 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -68,6 +71,28 @@ class SinkAuthHandlerWiringTest {
             // resolves the whole delivery graph, including its Optional<SinkAuthHandler>
             assertNotNull(context.getBean(EventDelivery.class));
         }
+    }
+
+    @Test
+    void theRemoteContractManagementClientNeitherFollowsRedirectsNorTakesTheGeneralHandler() throws Exception {
+        Map<String, Object> configuration = new HashMap<>(configuration());
+        // the test configuration switches the central marketplace off
+        configuration.put("general.enable-central-marketplace", true);
+        try (ApplicationContext context = ApplicationContext.run(configuration)) {
+            RemoteContractManagementClient client = context.getBean(RemoteContractManagementClient.class);
+
+            Object httpClient = field(client, "httpClient");
+            io.micronaut.http.client.HttpClientConfiguration clientConfiguration = (io.micronaut.http.client.HttpClientConfiguration)
+                    httpClient.getClass().getMethod("getConfiguration").invoke(httpClient);
+            assertFalse(clientConfiguration.isFollowRedirects());
+            assertInstanceOf(Oid4VpSinkAuthHandler.class, ((Optional<?>) field(client, "authHandler")).orElseThrow());
+        }
+    }
+
+    private static Object field(Object target, String name) throws ReflectiveOperationException {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
     }
 
     private Map<String, Object> configuration() throws GeneralSecurityException, IOException {

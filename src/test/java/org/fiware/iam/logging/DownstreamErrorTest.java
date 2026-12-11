@@ -68,4 +68,13 @@ public class DownstreamErrorTest {
 		assertTrue(description.endsWith("...(truncated)"), "A huge body must not flood the log.");
 		assertTrue(description.length() < DownstreamError.MAX_BODY_LENGTH + 50);
 	}
+
+	@Test
+	public void theReasonWithoutBodyKeepsTheStatusOnly() {
+		PapException error = new PapException(FailureReason.PAP_REJECTED_POLICY, "The PAP rejected policy p-1.",
+				new HttpClientResponseException("Bad Request", HttpResponse.badRequest("Bearer secret-token")));
+
+		assertEquals("[pap_rejected_policy] The PAP rejected policy p-1. - downstream answered with status=400", DownstreamError.reasonWithoutBody(error));
+		assertEquals("plain", DownstreamError.reasonWithoutBody(new IllegalStateException("plain")));
+	}
 }
