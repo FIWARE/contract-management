@@ -8,6 +8,7 @@
     "serviceId": {
       "type": "string",
       "minLength": 1,
+      "pattern": "\\S",
       "description": "Id of the ODRL-PAP service the policy belongs to. The service has to exist already."
     },
     "policy": {
