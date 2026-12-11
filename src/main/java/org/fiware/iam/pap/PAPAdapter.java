@@ -57,13 +57,6 @@ public class PAPAdapter {
 	private final ServiceApiClient serviceClient;
 
 	/**
-	 * Creates the given main policy; see {@link #createPolicy(String, String, ServicePolicy)}.
-	 */
-	public Mono<Boolean> createPolicy(String customer, String orderId, Map<String, Object> policy) {
-		return createPolicy(customer, orderId, new ServicePolicy(null, policy));
-	}
-
-	/**
 	 * Creates the given policy for the given customer (added as assignee) in the ODRL-PAP, under its service if it has one.
 	 * Since this becomes a concrete instantiation of the policy, its ID will be updated to include the product-order it originates from
 	 */
@@ -95,13 +88,6 @@ public class PAPAdapter {
 						return true;
 					});
 		});
-	}
-
-	/**
-	 * Deletes the given main policy; see {@link #deletePolicy(String, ServicePolicy)}.
-	 */
-	public Mono<Boolean> deletePolicy(String orderId, Map<String, Object> policy) {
-		return deletePolicy(orderId, new ServicePolicy(null, policy));
 	}
 
 	/**
