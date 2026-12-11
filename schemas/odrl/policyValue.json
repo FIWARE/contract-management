@@ -6,8 +6,40 @@
   "type": "object",
   "properties": {
     "value": {
-        "$ref": "./policy.json"
-      }
+      "oneOf": [
+        {
+          "$ref": "#/$defs/policyElement"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/policyElement"
+          }
+        }
+      ]
+    }
   },
-  "required": ["value"]
+  "required": ["value"],
+  "$defs": {
+    "policyElement": {
+      "description": "Either a policy for the main path of the ODRL-PAP or a service entry. An element containing `serviceId` is always a service entry.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "./policy.json"
+            },
+            {
+              "not": {
+                "required": ["serviceId"]
+              }
+            }
+          ]
+        },
+        {
+          "$ref": "./servicePolicy.json"
+        }
+      ]
+    }
+  }
 }
