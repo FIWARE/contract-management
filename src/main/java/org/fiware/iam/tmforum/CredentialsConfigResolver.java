@@ -67,6 +67,7 @@ public class CredentialsConfigResolver {
     private static final String QUOTE_DELETE_ACTION = "delete";
     private static final String OFFERING_NOT_RESOLVABLE = "The referenced product offering %s could not be resolved.";
     private static final String SPECIFICATION_NOT_RESOLVABLE = "The product specification %s referenced by offering %s could not be resolved.";
+    private static final String REMOTE_MISSING = "Product specification %s asks for the contract-management of its provider, which has none.";
     private static final String PROVIDER_NOT_RESOLVABLE = "The contract-management of provider %s referenced by product specification %s could not be resolved.";
     private static final String QUOTE_NOT_RESOLVABLE = "The quote %s referenced by the order could not be resolved.";
     private static final String CONFLICTING_PROVIDERS = "The composition of specification %s declares more than one provider: %s. Composition across providers is not supported.";
@@ -189,13 +190,24 @@ public class CredentialsConfigResolver {
         List<CredentialsVO> credentialsVOS = aggregateCredentials(graph);
         log.debug("Specification {} configures the credentials {}.", specificationId,
                 credentialsVOS.stream().map(CredentialsVO::getCredentialsType).toList());
-        return governingProvider(graph, specificationId)
+        Optional<SpecificationGraphResolver.Target> target = SpecificationGraphResolver.targetOf(graph);
+        if (target.filter(SpecificationGraphResolver.Target.LOCAL::equals).isPresent()) {
+            return Mono.just(new CredentialConfig(new ContractManagement(true), credentialsVOS));
+        }
+        Mono<CredentialConfig> configured = governingProvider(graph, specificationId)
                 .map(id -> organizationResolver.getContractManagement(id)
                         .map(cm -> new CredentialConfig(cm, credentialsVOS))
                         // a referenced provider that cannot be resolved is a broken reference, not an empty config
                         .switchIfEmpty(Mono.error(() -> unresolvableReference(FailureReason.PROVIDER_NOT_RESOLVABLE,
                         PROVIDER_NOT_RESOLVABLE.formatted(id, specificationId), null))))
                 .orElseGet(() -> Mono.just(new CredentialConfig(new ContractManagement(true), credentialsVOS)));
+        if (target.isEmpty()) {
+            return configured;
+        }
+        return configured
+                .filter(config -> !config.contractManagement().isLocal())
+                .switchIfEmpty(Mono.error(() -> unresolvableReference(FailureReason.REMOTE_CONTRACT_MANAGEMENT_MISSING,
+                        REMOTE_MISSING.formatted(specificationId), null)));
     }
 
     /**

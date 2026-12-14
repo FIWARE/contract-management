@@ -19,6 +19,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -219,6 +220,33 @@ public class SpecificationGraphResolver {
 				CharacteristicValues.ofServiceSpecification(serviceSpecification.getSpecCharacteristic()),
 				parties(serviceSpecification.getRelatedParty(),
 						party -> new PartyReference(party.getId(), party.getRole())));
+	}
+
+	/** The {@code valueType} of the characteristic with which the one that decides says where the policies and credentials of the product go. */
+	public static final String CONTRACT_MANAGEMENT_TARGET = "contractManagementTarget";
+
+	/** Where the policies and credentials of a product are installed, when its specification says. */
+	public enum Target {
+		/** At the PAP of this contract-management, whatever contract-management the provider declares. */
+		LOCAL,
+		/** At the contract-management the provider declares, which has to exist. */
+		REMOTE
+	}
+
+	/**
+	 * The destination the ordered specification asks for, in its characteristic of valueType {@link #CONTRACT_MANAGEMENT_TARGET} (the first value
+	 * counts, whatever its case). Without it, or with a value that is neither {@code local} nor {@code remote}, the provider's configuration decides.
+	 * Only the ordered specification is read: a composed product follows its own.
+	 *
+	 * @param graph the resolved composition
+	 * @return the destination, or empty when the specification does not say
+	 */
+	public static Optional<Target> targetOf(SpecificationGraph graph) {
+		return graph.nodes().stream().findFirst()
+				.flatMap(root -> CharacteristicValues.byValueType(root.characteristics(), CONTRACT_MANAGEMENT_TARGET))
+				.flatMap(characteristic -> characteristic.values().stream().findFirst())
+				.map(value -> String.valueOf(value).strip().toUpperCase(java.util.Locale.ROOT))
+				.flatMap(value -> Arrays.stream(Target.values()).filter(target -> target.name().equals(value)).findAny());
 	}
 
 	private static <P> List<PartyReference> parties(List<P> relatedParties, Function<P, PartyReference> mapper) {

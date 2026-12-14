@@ -306,6 +306,29 @@ class CredentialsConfigResolverTest {
 	}
 
 	@Test
+	void getCredentialsConfig_localTargetStaysWithThisContractManagementWhateverTheProviderDeclares() {
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		ProductSpecificationVO specification = specificationWithCredentialsValue(Map.of("credentialsType", CREDENTIAL_TYPE))
+				.relatedParty(List.of(new RelatedPartyVO().id(PROVIDER_ORG_ID).role(PROVIDER_ROLE)));
+		List<ProductSpecificationCharacteristicVO> characteristics = new java.util.ArrayList<>(specification.getProductSpecCharacteristic());
+		characteristics.add(new ProductSpecificationCharacteristicVO()
+				.valueType(SpecificationGraphResolver.CONTRACT_MANAGEMENT_TARGET)
+				.productSpecCharacteristicValue(List.of(new CharacteristicValueSpecificationVO().value("local"))));
+		mockSpecification(specification.productSpecCharacteristic(characteristics));
+		when(organizationResolver.hasProviderRole(PROVIDER_ROLE)).thenReturn(true);
+		when(organizationResolver.getContractManagement(any(String.class)))
+				.thenReturn(Mono.just(new ContractManagement(false, "https://cm.provider.org", "client", java.util.Set.of("scope"))));
+
+		List<CredentialsConfigResolver.CredentialConfig> configs = credentialsConfigResolver
+				.getCredentialsConfig(orderWithItem())
+				.block();
+
+		assertNotNull(configs);
+		assertEquals(1, configs.get(0).credentialsVOS().size());
+		assertEquals(true, configs.get(0).contractManagement().isLocal());
+	}
+
+	@Test
 	void getCredentialsConfig_compositionDisabled_ignoresTheServiceCredentials() {
 		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
 		mockSpecification(specificationWithCredentialsValue(Map.of("credentialsType", CREDENTIAL_TYPE))

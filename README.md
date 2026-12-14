@@ -856,6 +856,30 @@ An example specification would look like:
   }
 ```
 
+#### Where the policies and credentials are installed
+
+The contract management that handles a product is the one of its provider: the party of the Product Specification with the provider role
+(`general.organization.provider.role`, `provider` by default) is read at the party API, and its `contractManagement` characteristic (`address`, `clientId`, `scope`) is
+where the policies and credentials are sent. A provider without it, or the one that is this contract management, is installed at the local PAP and
+trusted issuers list.
+
+A Product Specification can say otherwise with a characteristic of `valueType` `contractManagementTarget`, whose first value is:
+
+| Value    | Effect |
+|----------|--------|
+| `local`  | Installed here, whatever contract management the provider declares. |
+| `remote` | Sent to the contract management of the provider; the order fails (`remote_contract_management_missing`) if the provider has none, instead of installing it here. |
+
+Without the characteristic, or with any other value, the provider's configuration decides. Only the ordered Product Specification is read, not the ones it is composed of.
+It applies to the policies and to the credentials configuration of the product alike. As a characteristic of the Product Specification:
+
+```json
+{
+  "valueType": "contractManagementTarget",
+  "productSpecCharacteristicValue": [ { "value": "local" } ]
+}
+```
+
 ## License
 
 Trusted-Issuers-List is licensed under the MIT License. See LICENSE for the full license text.
