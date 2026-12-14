@@ -52,6 +52,16 @@ public class CatchAllExceptionHandler implements ExceptionHandler<Exception, Htt
 					"Request could not be answered due to error in downstream rainbow service: %s".formatted(DownstreamError.reason(exception)),
 					exception);
 		}
+		if (primary instanceof PapOperationException templateException) {
+			// the status was decided where the cause is known: passed on if the downstream rejected the request, 502 if it failed
+			if (templateException.getReason().isRemote()) {
+				// the remote contract management is chosen by the caller and may repeat the request in its answer, e.g. a token of a
+				// test request: the answer to the caller has the body, the log only at debug
+				log.debug("Body of the answer of the remote contract management: {}", DownstreamError.reason(exception));
+				return respond(request, templateException.getStatus(), DownstreamError.reason(exception), DownstreamError.reasonWithoutBody(exception), exception);
+			}
+			return respond(request, templateException.getStatus(), DownstreamError.reason(exception), exception);
+		}
 		if (primary instanceof PapException) {
 			return respond(request, HttpStatus.BAD_GATEWAY,
 					"Request could not be answered due to error in downstream odrl-pap service: %s".formatted(DownstreamError.reason(exception)),
@@ -73,11 +83,15 @@ public class CatchAllExceptionHandler implements ExceptionHandler<Exception, Htt
 	}
 
 	private HttpResponse<ErrorVO> respond(HttpRequest<?> request, HttpStatus status, String message, Exception exception) {
+		return respond(request, status, message, DownstreamError.reason(exception), exception);
+	}
+
+	private HttpResponse<ErrorVO> respond(HttpRequest<?> request, HttpStatus status, String message, String logReason, Exception exception) {
 		if (status.getCode() < 500) {
 			// a faulty request of the client, the message tells everything
-			log.warn("Answered {} {} with {}: {}", request.getMethod(), request.getUri(), status.getCode(), DownstreamError.reason(exception));
+			log.warn("Answered {} {} with {}: {}", request.getMethod(), request.getUri(), status.getCode(), logReason);
 		} else {
-			log.warn("Answered {} {} with {}: {}", request.getMethod(), request.getUri(), status.getCode(), DownstreamError.reason(exception), exception);
+			log.warn("Answered {} {} with {}: {}", request.getMethod(), request.getUri(), status.getCode(), logReason, exception);
 		}
 		return HttpResponse.status(status)
 				.body(new ErrorVO().status(status.toString())

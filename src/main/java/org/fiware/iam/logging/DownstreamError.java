@@ -42,6 +42,22 @@ public final class DownstreamError {
 	}
 
 	/**
+	 * Like {@link #reason(Throwable)}, but with the status only: for a downstream service that may repeat the request it
+	 * got in its answer, which can carry a token.
+	 */
+	public static String reasonWithoutBody(Throwable throwable) {
+		String message = Optional.ofNullable(throwable.getMessage()).orElseGet(() -> throwable.getClass().getSimpleName());
+		Throwable current = throwable;
+		for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+			if (current instanceof HttpClientResponseException hcre) {
+				return "%s - downstream answered with status=%s".formatted(message, hcre.getStatus().getCode());
+			}
+			current = current.getCause();
+		}
+		return message;
+	}
+
+	/**
 	 * Status and body of the first downstream http error in the causes of the throwable, empty if it was not caused by one.
 	 */
 	public static Optional<String> httpError(Throwable throwable) {
