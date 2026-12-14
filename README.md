@@ -45,6 +45,7 @@ The following table concentrates on the most important configuration parameters:
 | `micronaut.http.services.party.path`   | `MICRONAUT_HTTP_SERVICES_PARTY_PATH`   | Subpath of the TM Forum Party Endpoint                             | "party"                          |
 | `general.name`                         | `GENERAL_NAME`                         | Name of the service, used for the callback/listener subscription   | contract-management              |
 | `general.basepath`                     | `GENERAL_BASEPATH`                     | Basepath used for the provided listener endpoint                   | ""                               |
+| `general.organization.provider.role`   | `GENERAL_ORGANIZATION_PROVIDER_ROLE`   | Role of the related party of a Product Specification that is its provider, whose `contractManagement` says where its policies and credentials are installed (see [Where the policies and credentials are installed](#where-the-policies-and-credentials-are-installed)) | provider |
 | `dataspace.events.dataspace-id` | `DATASPACE_EVENTS_DATASPACE_ID` | Id of the data space; events carrying a different `dataspaceid` are rejected | - |
 | `dataspace.events.own-participant-id` | `DATASPACE_EVENTS_OWN_PARTICIPANT_ID` | Participant id of this instance, events about it are not dispatched | `general.did` |
 | `dataspace.events.listener.enabled` | `DATASPACE_EVENTS_LISTENER_ENABLED` | Enable the data space event endpoint (startup only, needs a restart) | false |
