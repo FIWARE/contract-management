@@ -760,6 +760,91 @@ When the configuration comes from a Kubernetes ConfigMap, mount it as a director
 `subPath` mounts, so neither `/refresh` nor the watch would ever see a change. Kubelet propagates an update with a delay of up to
 about a minute.
 
+### PAP: policy templates, validation and mappings
+
+Everything of the ODRL-PAP is below `/pap` (and `general.basepath`): `/pap/template` and `/pap/service/{service-id}/template` manage the policy
+templates (see below), `/pap/validate` and `/pap/mappings` the validation (see "Policy validation and mappings"). The template API mirrors the
+template API of the PAP: `POST`, a paginated `GET` and `GET`/`PUT`/`DELETE` of `/{template-id}`, general or scoped to a service.
+
+Without a remote contract management the operation is executed at the local PAP (`general.enable-odrl-pap`). With one it is sent to
+that contract management instead - the same operation on the same path, with an OID4VP credential for its `clientId` and `scope`, the
+way orders are sent - which executes it at its own PAP. Sending needs `general.enable-central-marketplace`.
+
+```shell
+# at the local PAP
+curl -X POST http://contract-management:8080/pap/template -H "Content-Type: application/json" -d @template-request.json
+
+# at the PAP of another participant: the same body plus contractManagement
+curl -X POST http://contract-management:8080/pap/template -H "Content-Type: application/json" -d '{
+  "template": { "name": "...", "odrl": { }, "placeholders": [ ] },
+  "contractManagement": { "address": "https://cm.other.org", "clientId": "did:web:me.org", "scope": ["templates"] }
+}'
+
+# delete and update take the same body, a get or list has no body: the remote is given as (URL-encoded) query parameters
+curl -X DELETE http://contract-management:8080/pap/template/{template-id} -H "Content-Type: application/json" -d '{"contractManagement": {...}}'
+curl "http://contract-management:8080/pap/template?page=0&pageSize=25&cmAddress=https%3A%2F%2Fcm.other.org&cmClientId=did%3Aweb%3Ame.org&cmScope=templates"
+```
+
+* `contractManagement` (`address`, `clientId`, `scope`) has to be complete, the query parameters `cmAddress`, `cmClientId` and `cmScope`
+  (repeat it for several scopes) all or none. The address has to be an http(s) URL without credentials.
+* Every PAP generates the id of its templates. The id answered by a remote `POST` is the one at the remote's PAP, and the one to use
+  for a later `GET`, `PUT` or `DELETE` there.
+* `page` (default `0`) and `pageSize` (default `25`) are the ones of the PAP, which answers a plain list without a total: a page with fewer
+  entries than `pageSize` is the last one.
+* CM does not authenticate these calls, like its other endpoints it relies on the API gateway in front of it. The call that carries
+  the remote is meant to come from the cluster-internal network; the remote contract management receives the plain operation through its gateway.
+* **Do not route `/pap/**` through the gateway that faces other participants.** Whoever can call these endpoints chooses the contract
+  management CM sends its credential to (`address`, `clientId`, `scope`) and so uses CM's identity; the other endpoints of CM do not allow that.
+  Keep them reachable from the internal network only (an internal route or listener), and restrict who of that network may use them.
+* The call to the remote contract management never follows a redirect, neither the request nor the OID4VP flow (a redirect is a `502`), so
+  the remote cannot send CM, or the token, to another host. CM does not limit the hosts it can be told to call, as for the other calls
+  of CM to hosts that are not configured.
+* What a remote contract management answers is part of the answer to the caller (that is the reason of a rejection), but not of the
+  warning in the log, which only has the status: the remote may repeat the request, e.g. the token of a `testRequest`. The body is logged at `DEBUG`.
+* A service or template id of `.` or `..` is rejected (`400`): the encoding does not change it, and it would be resolved by whoever
+  receives the path, e.g. `/pap/service/../template` as the general templates.
+
+Errors are answered as `{"status", "reason", "message"}`, the message starting with a failure code such as `[pap_rejected_request]`:
+
+| Status | When |
+|---|---|
+| `400` | The request is invalid (no template, blank id, negative page, incomplete remote), or the PAP / remote answered `400`, e.g. a placeholder without token. The message holds the reason of the PAP. |
+| `404`, `409`, `422` | The PAP or the remote contract management answered so, passed on as it is (e.g. an unknown template). |
+| `501` | The PAP integration (local) or the central marketplace (remote) is disabled. |
+| `502` | The PAP or remote could not be reached, failed, answered something unusable, or the remote did not accept the credential (`remote_credential_rejected`). |
+
+### Policy validation and mappings
+
+`POST /pap/validate` and `GET /pap/mappings` give access to the policy validation and the supported mappings of an
+ODRL-PAP, with the same choice of the PAP as the policy templates: the local one, or - with a remote contract management - the one of that
+participant, to find out whether a policy works there with its version and mappings.
+
+```shell
+# a policy against an HTTP request (or against a "jsonInput": {"payload": {...}, "subject": {...}}, not both)
+curl -X POST http://contract-management:8080/pap/validate -H "Content-Type: application/json" -d '{
+  "validation": {
+    "policy": { },
+    "testRequest": { "method": "GET", "host": "example.org", "path": "/ngsi-ld/v1/entities", "protocol": "https",
+                     "headers": { "authorization": "Bearer ..." } }
+  },
+  "contractManagement": { "address": "https://cm.other.org", "clientId": "did:web:me.org", "scope": ["templates"] }
+}'
+
+curl "http://contract-management:8080/pap/mappings"
+curl "http://contract-management:8080/pap/mappings?cmAddress=https%3A%2F%2Fcm.other.org&cmClientId=did%3Aweb%3Ame.org&cmScope=templates"
+```
+
+* `contractManagement` (`validate`) and `cmAddress`, `cmClientId`, `cmScope` (`mappings`) work as for the templates; the remote receives
+  the same request without them.
+* A policy that is not allowed is a normal `200` with `"allow": false` and the `explanation`. Nothing is stored; the PAP evaluates in a
+  temporary module of its OPA, so it needs the OPA data API configured, otherwise it answers that validation is not enabled.
+* The PAP answers `400` for what it identifies as wrong with the input. A policy it cannot translate to Rego currently comes back from the
+  PAP as a `500`, which CM answers as `502` (`pap_request_failed`) - the message holds the body the PAP answered with, e.g.
+  `Was not able to map the policy. Reason: ...`.
+* CM only checks that there is a `policy` and not both a `testRequest` and a `jsonInput`; the rest is the PAP's to decide.
+* The policy and its input are not logged, the input may carry a token.
+* Errors are the same as for the templates.
+
 ### Development
 
 In order to support the development, a local environment can be started via ```mvn clean install -Pdev```. 

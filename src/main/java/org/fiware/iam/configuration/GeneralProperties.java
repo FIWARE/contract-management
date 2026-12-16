@@ -65,6 +65,18 @@ public class GeneralProperties {
         }
     }
 
+    /**
+     * Template management works against the local odrl-pap and/or, through the central marketplace, remote contract managements.
+     */
+    public static class PapManagementCondition implements Condition {
+
+        @Override
+        public boolean matches(ConditionContext context) {
+            GeneralProperties properties = context.getBean(GeneralProperties.class);
+            return properties.isEnableOdrlPap() || properties.isEnableCentralMarketplace();
+        }
+    }
+
     public static class RainbowCondition implements Condition {
 
         @Override
