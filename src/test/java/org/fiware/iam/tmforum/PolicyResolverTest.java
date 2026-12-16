@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micronaut.http.HttpResponse;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.domain.ContractManagement;
+import org.fiware.iam.exception.FailureReason;
 import org.fiware.iam.exception.TMForumException;
 import org.fiware.iam.tmforum.productcatalog.api.ProductOfferingApiClient;
 import org.fiware.iam.tmforum.productcatalog.api.ProductSpecificationApiClient;
@@ -346,6 +347,115 @@ class PolicyResolverTest {
 		assertNotNull(configs);
 		assertEquals(1, configs.get(0).policies().size());
 		assertEquals(true, configs.get(0).contractManagement().isLocal());
+	}
+
+	private static final String REMOTE_CM_ADDRESS = "https://cm.provider.org";
+
+	/** A specification of the provider, with the policy and, when given, the characteristic that says where it is installed. */
+	private void mockProviderSpecification(String target) {
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		ProductSpecificationVO specification = specificationWithPolicyValue(Map.of("odrl:uid", POLICY_ID))
+				.relatedParty(List.of(new org.fiware.iam.tmforum.productcatalog.model.RelatedPartyVO()
+						.id(PROVIDER_ORG_ID)
+						.role("provider")));
+		if (target != null) {
+			List<ProductSpecificationCharacteristicVO> characteristics = new java.util.ArrayList<>(specification.getProductSpecCharacteristic());
+			characteristics.add(new ProductSpecificationCharacteristicVO()
+					.valueType(SpecificationGraphResolver.CONTRACT_MANAGEMENT_TARGET)
+					.productSpecCharacteristicValue(List.of(new CharacteristicValueSpecificationVO().value(target))));
+			specification.productSpecCharacteristic(characteristics);
+		}
+		mockSpecification(specification);
+		when(organizationResolver.hasProviderRole("provider")).thenReturn(true);
+	}
+
+	private void providerHasRemoteContractManagement(boolean remote) {
+		ContractManagement management = remote
+				? new ContractManagement(false, REMOTE_CM_ADDRESS, "client", java.util.Set.of("scope"))
+				: new ContractManagement(true);
+		when(organizationResolver.getContractManagement(any(String.class))).thenReturn(Mono.just(management));
+	}
+
+	private PolicyResolver.PolicyConfig resolvedConfig() {
+		List<PolicyResolver.PolicyConfig> configs = policyResolver
+				.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD))
+				.block();
+		assertNotNull(configs);
+		assertEquals(1, configs.size());
+		return configs.get(0);
+	}
+
+	@Test
+	void getAuthorizationPolicy_withoutTheTargetCharacteristicTheProviderDecides() {
+		mockProviderSpecification(null);
+		providerHasRemoteContractManagement(true);
+
+		assertEquals(false, resolvedConfig().contractManagement().isLocal());
+	}
+
+	@Test
+	void getAuthorizationPolicy_localTargetStaysWithThisContractManagementWhateverTheProviderDeclares() {
+		mockProviderSpecification("local");
+		providerHasRemoteContractManagement(true);
+
+		assertEquals(true, resolvedConfig().contractManagement().isLocal());
+	}
+
+	@Test
+	void getAuthorizationPolicy_remoteTargetGoesToTheContractManagementOfTheProvider() {
+		mockProviderSpecification("Remote");
+		providerHasRemoteContractManagement(true);
+
+		PolicyResolver.PolicyConfig config = resolvedConfig();
+
+		assertEquals(false, config.contractManagement().isLocal());
+		assertEquals(REMOTE_CM_ADDRESS, config.contractManagement().getAddress());
+	}
+
+	@Test
+	void getAuthorizationPolicy_remoteTargetWithoutRemoteContractManagementFailsTheResolution() {
+		mockProviderSpecification("remote");
+		providerHasRemoteContractManagement(false);
+
+		TMForumException exception = assertThrows(TMForumException.class,
+				() -> policyResolver.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD)).block());
+
+		assertEquals(FailureReason.REMOTE_CONTRACT_MANAGEMENT_MISSING, exception.getReason());
+		assertEquals(true, exception.getMessage().contains(SPEC_ID));
+	}
+
+	@Test
+	void getAuthorizationPolicy_localTargetStillRefusesConflictingProviders() {
+		generalProperties.setEnableSpecificationComposition(true);
+		when(organizationResolver.hasProviderRole(PROVIDER_ROLE)).thenReturn(true);
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		ProductSpecificationVO specification = specificationWithPolicyValue(Map.of("odrl:uid", POLICY_ID))
+				.serviceSpecification(List.of(new ServiceSpecificationRefVO().id(SERVICE_ID)))
+				.relatedParty(List.of(new org.fiware.iam.tmforum.productcatalog.model.RelatedPartyVO()
+						.id(PROVIDER_ORG_ID)
+						.role(PROVIDER_ROLE)));
+		List<ProductSpecificationCharacteristicVO> characteristics = new java.util.ArrayList<>(specification.getProductSpecCharacteristic());
+		characteristics.add(new ProductSpecificationCharacteristicVO()
+				.valueType(SpecificationGraphResolver.CONTRACT_MANAGEMENT_TARGET)
+				.productSpecCharacteristicValue(List.of(new CharacteristicValueSpecificationVO().value("local"))));
+		mockSpecification(specification.productSpecCharacteristic(characteristics));
+		mockService(serviceWithPolicy(SERVICE_POLICY_ID)
+				.relatedParty(List.of(new org.fiware.iam.tmforum.servicecatalog.model.RelatedPartyVO()
+						.id(SERVICE_PROVIDER_ORG_ID)
+						.role(PROVIDER_ROLE))));
+
+		TMForumException exception = assertThrows(TMForumException.class,
+				() -> policyResolver.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD)).block());
+
+		assertEquals(FailureReason.CONFLICTING_PROVIDERS, exception.getReason());
+	}
+
+	@Test
+	void getAuthorizationPolicy_aTargetThatIsNotKnownLeavesItToTheProvider() {
+		mockProviderSpecification("elsewhere");
+		providerHasRemoteContractManagement(true);
+
+		assertEquals(false, resolvedConfig().contractManagement().isLocal());
 	}
 
 	@Test
