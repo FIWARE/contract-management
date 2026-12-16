@@ -192,11 +192,13 @@ public class PolicyResolver {
         log.debug("Specification {} configures the policies {}.", specificationId,
                 policies.stream().map(policy -> policy.getOrDefault(ODRL_UID_KEY, "<no uid>")).toList());
         Optional<SpecificationGraphResolver.Target> target = SpecificationGraphResolver.targetOf(graph);
+        // resolved before the target is looked at: a composition with conflicting providers is refused either way
+        Optional<String> provider = governingProvider(graph, specificationId);
         if (target.filter(SpecificationGraphResolver.Target.LOCAL::equals).isPresent()) {
             // The specification asks for this contract-management, whatever the provider declares
             return Mono.just(new PolicyConfig(new ContractManagement(true), policies));
         }
-        Mono<PolicyConfig> configured = governingProvider(graph, specificationId)
+        Mono<PolicyConfig> configured = provider
                 .map(id -> organizationResolver.getContractManagement(id)
                         .map(cm -> new PolicyConfig(cm, policies))
                         // a referenced provider that cannot be resolved is a broken reference, not an empty config

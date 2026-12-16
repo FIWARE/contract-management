@@ -191,10 +191,12 @@ public class CredentialsConfigResolver {
         log.debug("Specification {} configures the credentials {}.", specificationId,
                 credentialsVOS.stream().map(CredentialsVO::getCredentialsType).toList());
         Optional<SpecificationGraphResolver.Target> target = SpecificationGraphResolver.targetOf(graph);
+        // resolved before the target is looked at: a composition with conflicting providers is refused either way
+        Optional<String> provider = governingProvider(graph, specificationId);
         if (target.filter(SpecificationGraphResolver.Target.LOCAL::equals).isPresent()) {
             return Mono.just(new CredentialConfig(new ContractManagement(true), credentialsVOS));
         }
-        Mono<CredentialConfig> configured = governingProvider(graph, specificationId)
+        Mono<CredentialConfig> configured = provider
                 .map(id -> organizationResolver.getContractManagement(id)
                         .map(cm -> new CredentialConfig(cm, credentialsVOS))
                         // a referenced provider that cannot be resolved is a broken reference, not an empty config

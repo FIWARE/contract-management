@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micronaut.http.HttpResponse;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.domain.ContractManagement;
+import org.fiware.iam.exception.FailureReason;
 import org.fiware.iam.exception.TMForumException;
 import org.fiware.iam.tmforum.productcatalog.api.ProductOfferingApiClient;
 import org.fiware.iam.tmforum.productcatalog.api.ProductSpecificationApiClient;
@@ -305,19 +306,28 @@ class CredentialsConfigResolverTest {
 		assertEquals(true, configs.get(0).contractManagement().isLocal());
 	}
 
-	@Test
-	void getCredentialsConfig_localTargetStaysWithThisContractManagementWhateverTheProviderDeclares() {
-		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+	private ProductSpecificationVO specificationWithTarget(String target) {
 		ProductSpecificationVO specification = specificationWithCredentialsValue(Map.of("credentialsType", CREDENTIAL_TYPE))
 				.relatedParty(List.of(new RelatedPartyVO().id(PROVIDER_ORG_ID).role(PROVIDER_ROLE)));
 		List<ProductSpecificationCharacteristicVO> characteristics = new java.util.ArrayList<>(specification.getProductSpecCharacteristic());
 		characteristics.add(new ProductSpecificationCharacteristicVO()
 				.valueType(SpecificationGraphResolver.CONTRACT_MANAGEMENT_TARGET)
-				.productSpecCharacteristicValue(List.of(new CharacteristicValueSpecificationVO().value("local"))));
-		mockSpecification(specification.productSpecCharacteristic(characteristics));
+				.productSpecCharacteristicValue(List.of(new CharacteristicValueSpecificationVO().value(target))));
+		return specification.productSpecCharacteristic(characteristics);
+	}
+
+	private void providerHasRemoteContractManagement(boolean remote) {
 		when(organizationResolver.hasProviderRole(PROVIDER_ROLE)).thenReturn(true);
-		when(organizationResolver.getContractManagement(any(String.class)))
-				.thenReturn(Mono.just(new ContractManagement(false, "https://cm.provider.org", "client", java.util.Set.of("scope"))));
+		when(organizationResolver.getContractManagement(any(String.class))).thenReturn(Mono.just(remote
+				? new ContractManagement(false, "https://cm.provider.org", "client", java.util.Set.of("scope"))
+				: new ContractManagement(true)));
+	}
+
+	@Test
+	void getCredentialsConfig_localTargetStaysWithThisContractManagementWhateverTheProviderDeclares() {
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		mockSpecification(specificationWithTarget("local"));
+		providerHasRemoteContractManagement(true);
 
 		List<CredentialsConfigResolver.CredentialConfig> configs = credentialsConfigResolver
 				.getCredentialsConfig(orderWithItem())
@@ -326,6 +336,52 @@ class CredentialsConfigResolverTest {
 		assertNotNull(configs);
 		assertEquals(1, configs.get(0).credentialsVOS().size());
 		assertEquals(true, configs.get(0).contractManagement().isLocal());
+	}
+
+	@Test
+	void getCredentialsConfig_remoteTargetGoesToTheContractManagementOfTheProvider() {
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		mockSpecification(specificationWithTarget("Remote"));
+		providerHasRemoteContractManagement(true);
+
+		List<CredentialsConfigResolver.CredentialConfig> configs = credentialsConfigResolver
+				.getCredentialsConfig(orderWithItem())
+				.block();
+
+		assertNotNull(configs);
+		assertEquals(false, configs.get(0).contractManagement().isLocal());
+		assertEquals("https://cm.provider.org", configs.get(0).contractManagement().getAddress());
+	}
+
+	@Test
+	void getCredentialsConfig_remoteTargetWithoutRemoteContractManagementFailsTheResolution() {
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		mockSpecification(specificationWithTarget("remote"));
+		providerHasRemoteContractManagement(false);
+
+		TMForumException exception = assertThrows(TMForumException.class,
+				() -> credentialsConfigResolver.getCredentialsConfig(orderWithItem()).block());
+
+		assertEquals(FailureReason.REMOTE_CONTRACT_MANAGEMENT_MISSING, exception.getReason());
+		assertEquals(true, exception.getMessage().contains(SPEC_ID));
+	}
+
+	@Test
+	void getCredentialsConfig_localTargetStillRefusesConflictingProviders() {
+		generalProperties.setEnableSpecificationComposition(true);
+		when(organizationResolver.hasProviderRole(PROVIDER_ROLE)).thenReturn(true);
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		mockSpecification(specificationWithTarget("local")
+				.serviceSpecification(List.of(new ServiceSpecificationRefVO().id(SERVICE_ID))));
+		mockService(serviceWithCredentials(SERVICE_CREDENTIAL_TYPE)
+				.relatedParty(List.of(new org.fiware.iam.tmforum.servicecatalog.model.RelatedPartyVO()
+						.id(SERVICE_PROVIDER_ORG_ID)
+						.role(PROVIDER_ROLE))));
+
+		TMForumException exception = assertThrows(TMForumException.class,
+				() -> credentialsConfigResolver.getCredentialsConfig(orderWithItem()).block());
+
+		assertEquals(FailureReason.CONFLICTING_PROVIDERS, exception.getReason());
 	}
 
 	@Test

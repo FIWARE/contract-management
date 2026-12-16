@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micronaut.http.HttpResponse;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.domain.ContractManagement;
+import org.fiware.iam.exception.FailureReason;
 import org.fiware.iam.exception.TMForumException;
 import org.fiware.iam.tmforum.productcatalog.api.ProductOfferingApiClient;
 import org.fiware.iam.tmforum.productcatalog.api.ProductSpecificationApiClient;
@@ -419,7 +420,34 @@ class PolicyResolverTest {
 		TMForumException exception = assertThrows(TMForumException.class,
 				() -> policyResolver.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD)).block());
 
+		assertEquals(FailureReason.REMOTE_CONTRACT_MANAGEMENT_MISSING, exception.getReason());
 		assertEquals(true, exception.getMessage().contains(SPEC_ID));
+	}
+
+	@Test
+	void getAuthorizationPolicy_localTargetStillRefusesConflictingProviders() {
+		generalProperties.setEnableSpecificationComposition(true);
+		when(organizationResolver.hasProviderRole(PROVIDER_ROLE)).thenReturn(true);
+		mockOffer(new ProductOfferingVO().id(OFFER_ID).productSpecification(new ProductSpecificationRefVO().id(SPEC_ID)));
+		ProductSpecificationVO specification = specificationWithPolicyValue(Map.of("odrl:uid", POLICY_ID))
+				.serviceSpecification(List.of(new ServiceSpecificationRefVO().id(SERVICE_ID)))
+				.relatedParty(List.of(new org.fiware.iam.tmforum.productcatalog.model.RelatedPartyVO()
+						.id(PROVIDER_ORG_ID)
+						.role(PROVIDER_ROLE)));
+		List<ProductSpecificationCharacteristicVO> characteristics = new java.util.ArrayList<>(specification.getProductSpecCharacteristic());
+		characteristics.add(new ProductSpecificationCharacteristicVO()
+				.valueType(SpecificationGraphResolver.CONTRACT_MANAGEMENT_TARGET)
+				.productSpecCharacteristicValue(List.of(new CharacteristicValueSpecificationVO().value("local"))));
+		mockSpecification(specification.productSpecCharacteristic(characteristics));
+		mockService(serviceWithPolicy(SERVICE_POLICY_ID)
+				.relatedParty(List.of(new org.fiware.iam.tmforum.servicecatalog.model.RelatedPartyVO()
+						.id(SERVICE_PROVIDER_ORG_ID)
+						.role(PROVIDER_ROLE))));
+
+		TMForumException exception = assertThrows(TMForumException.class,
+				() -> policyResolver.getAuthorizationPolicy(orderWithItem(OrderItemActionTypeVO.ADD)).block());
+
+		assertEquals(FailureReason.CONFLICTING_PROVIDERS, exception.getReason());
 	}
 
 	@Test
