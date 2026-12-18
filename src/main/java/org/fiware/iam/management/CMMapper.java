@@ -2,6 +2,8 @@ package org.fiware.iam.management;
 
 import org.fiware.iam.cm.model.CredentialVO;
 import org.fiware.iam.cm.model.OdrlPolicyJsonVO;
+import org.fiware.iam.cm.model.ServicePolicyVO;
+import org.fiware.iam.domain.ServicePolicy;
 import org.fiware.iam.til.model.CredentialsVO;
 import org.mapstruct.Mapper;
 
@@ -22,5 +24,14 @@ public interface CMMapper {
         policy.entrySet()
                 .forEach(e -> odrlPolicyJsonVO.setAdditionalProperties(e.getKey(), e.getValue()));
         return odrlPolicyJsonVO;
+    }
+
+    default ServicePolicyVO map(ServicePolicy servicePolicy) {
+        if (servicePolicy == null) {
+            return null;
+        }
+        return new ServicePolicyVO()
+                .serviceId(servicePolicy.serviceId())
+                .policy(map(servicePolicy.policy()));
     }
 }
