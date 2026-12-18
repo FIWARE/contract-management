@@ -71,6 +71,7 @@ public class PolicyResolver {
     private static final String QUOTE_DELETE_ACTION = "delete";
     private static final String OFFERING_NOT_RESOLVABLE = "The referenced product offering %s could not be resolved.";
     private static final String SPECIFICATION_NOT_RESOLVABLE = "The product specification %s referenced by offering %s could not be resolved.";
+    private static final String REMOTE_MISSING = "Product specification %s asks for the contract-management of its provider, which has none.";
     private static final String PROVIDER_NOT_RESOLVABLE = "The contract-management of provider %s referenced by product specification %s could not be resolved.";
     private static final String QUOTE_NOT_RESOLVABLE = "The quote %s referenced by the order could not be resolved.";
     private static final String CONFLICTING_POLICIES = "The composition of specification %s contains two different entries claiming the uid %s (%s vs. %s). Refusing to install either of them.";
@@ -199,13 +200,28 @@ public class PolicyResolver {
         log.debug("Specification {} configures the policies {}.", specificationId,
                 policies.stream().map(entry -> "%s@%s".formatted(
                         entry.policy().getOrDefault(ODRL_UID_KEY, "<no uid>"), placementOf(entry))).toList());
-        return governingProvider(graph, specificationId)
+        Optional<SpecificationGraphResolver.Target> target = SpecificationGraphResolver.targetOf(graph);
+        // resolved before the target is looked at: a composition with conflicting providers is refused either way
+        Optional<String> provider = governingProvider(graph, specificationId);
+        if (target.filter(SpecificationGraphResolver.Target.LOCAL::equals).isPresent()) {
+            // The specification asks for this contract-management, whatever the provider declares
+            return Mono.just(new PolicyConfig(new ContractManagement(true), policies));
+        }
+        Mono<PolicyConfig> configured = provider
                 .map(id -> organizationResolver.getContractManagement(id)
                         .map(cm -> new PolicyConfig(cm, policies))
                         // a referenced provider that cannot be resolved is a broken reference, not an empty config
                         .switchIfEmpty(Mono.error(() -> unresolvableReference(FailureReason.PROVIDER_NOT_RESOLVABLE,
                                 PROVIDER_NOT_RESOLVABLE.formatted(id, specificationId), null))))
                 .orElseGet(() -> Mono.just(new PolicyConfig(new ContractManagement(true), policies)));
+        if (target.isEmpty()) {
+            return configured;
+        }
+        // The specification asks for the provider's contract-management: it has to have one
+        return configured
+                .filter(config -> !config.contractManagement().isLocal())
+                .switchIfEmpty(Mono.error(() -> unresolvableReference(FailureReason.REMOTE_CONTRACT_MANAGEMENT_MISSING,
+                        REMOTE_MISSING.formatted(specificationId), null)));
     }
 
     /**

@@ -5,6 +5,7 @@ info:
   version: 0.0.1
 tags:
   - name: order
+  - name: pap
 paths:
   /order/start:
     post:
@@ -38,7 +39,419 @@ paths:
       responses:
         '204':
           description: Successfully handled the event
+  /pap/template:
+    post:
+      tags:
+        - pap
+      operationId: createTemplate
+      summary: Create a policy template
+      description: Creates a policy template at the odrl-pap, which generates its id. Without contractManagement the operation is executed against the local odrl-pap. With it, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateRequest'
+      responses:
+        '201':
+          description: The template was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    get:
+      tags:
+        - pap
+      operationId: getTemplates
+      summary: List policy templates
+      description: Lists the general policy templates, paginated like the odrl-pap does (no total is provided, a page with fewer entries than pageSize is the last one). Without cmAddress, cmClientId and cmScope the operation is executed against the local odrl-pap. With all three, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/CmAddress'
+        - $ref: '#/components/parameters/CmClientId'
+        - $ref: '#/components/parameters/CmScope'
+      responses:
+        '200':
+          description: The templates of the requested page.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+  /pap/template/{template-id}:
+    get:
+      tags:
+        - pap
+      operationId: getTemplateById
+      summary: Get a policy template
+      description: Reads a policy template. Without cmAddress, cmClientId and cmScope the operation is executed against the local odrl-pap. With all three, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/TemplateId'
+        - $ref: '#/components/parameters/CmAddress'
+        - $ref: '#/components/parameters/CmClientId'
+        - $ref: '#/components/parameters/CmScope'
+      responses:
+        '200':
+          description: The template.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    put:
+      tags:
+        - pap
+      operationId: updateTemplate
+      summary: Update a policy template
+      description: Replaces a policy template. The id is the one of the odrl-pap that stores the template. Without contractManagement the operation is executed against the local odrl-pap. With it, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateRequest'
+      responses:
+        '200':
+          description: The template was updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags:
+        - pap
+      operationId: deleteTemplateById
+      summary: Delete a policy template
+      description: Deletes a policy template. The id is the one of the odrl-pap that stores the template. Without contractManagement the operation is executed against the local odrl-pap. With it, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateDeleteRequest'
+      responses:
+        '204':
+          description: The template was deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+  /pap/service/{service-id}/template:
+    post:
+      tags:
+        - pap
+      operationId: createServiceTemplate
+      summary: Create a policy template of a service
+      description: Creates a policy template scoped to a service at the odrl-pap, which generates its id. Without contractManagement the operation is executed against the local odrl-pap. With it, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/ServiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateRequest'
+      responses:
+        '201':
+          description: The template was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    get:
+      tags:
+        - pap
+      operationId: getServiceTemplates
+      summary: List the policy templates of a service
+      description: Lists the policy templates of a service, paginated like the odrl-pap does. Without cmAddress, cmClientId and cmScope the operation is executed against the local odrl-pap. With all three, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/ServiceId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/CmAddress'
+        - $ref: '#/components/parameters/CmClientId'
+        - $ref: '#/components/parameters/CmScope'
+      responses:
+        '200':
+          description: The templates of the requested page.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+  /pap/service/{service-id}/template/{template-id}:
+    get:
+      tags:
+        - pap
+      operationId: getServiceTemplateById
+      summary: Get a policy template of a service
+      description: Reads a service-scoped policy template. Without cmAddress, cmClientId and cmScope the operation is executed against the local odrl-pap. With all three, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/ServiceId'
+        - $ref: '#/components/parameters/TemplateId'
+        - $ref: '#/components/parameters/CmAddress'
+        - $ref: '#/components/parameters/CmClientId'
+        - $ref: '#/components/parameters/CmScope'
+      responses:
+        '200':
+          description: The template.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    put:
+      tags:
+        - pap
+      operationId: updateServiceTemplate
+      summary: Update a policy template of a service
+      description: Replaces a service-scoped policy template. Without contractManagement the operation is executed against the local odrl-pap. With it, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/ServiceId'
+        - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateRequest'
+      responses:
+        '200':
+          description: The template was updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags:
+        - pap
+      operationId: deleteServiceTemplateById
+      summary: Delete a policy template of a service
+      description: Deletes a service-scoped policy template. Without contractManagement the operation is executed against the local odrl-pap. With it, the same operation is sent to that contract management, which executes it against its own odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/ServiceId'
+        - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateDeleteRequest'
+      responses:
+        '204':
+          description: The template was deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+  /pap/validate:
+    post:
+      tags:
+        - pap
+      operationId: validatePolicy
+      summary: Validate a policy against a test input
+      description: The odrl-pap translates the policy and evaluates it against either an HTTP test request or a JSON payload (mutually exclusive),
+        nothing is stored. A policy that is not allowed is a normal answer (allow=false, with an explanation), not an error. A policy
+        the PAP cannot translate is an error, whose message carries the reason. Without contractManagement the policy is validated at the
+        local odrl-pap. With it, the same operation is sent to that contract management, which validates at its own odrl-pap - the way to
+        find out whether a policy works there, with its version and mappings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidationRequest'
+      responses:
+        '200':
+          description: The result of the validation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+  /pap/mappings:
+    get:
+      tags:
+        - pap
+      operationId: getMappings
+      summary: Get the mappings supported by an odrl-pap
+      description: The actions, operators, operands and so on a policy can use at the odrl-pap. Without cmAddress, cmClientId and cmScope
+        the mappings of the local odrl-pap, with all three those of that contract management's odrl-pap.
+      parameters:
+        - $ref: '#/components/parameters/CmAddress'
+        - $ref: '#/components/parameters/CmClientId'
+        - $ref: '#/components/parameters/CmScope'
+      responses:
+        '200':
+          description: The mappings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mappings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '502':
+          $ref: '#/components/responses/BadGateway'
 components:
+  parameters:
+    ServiceId:
+      name: service-id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: The id of the service the templates are scoped to
+    TemplateId:
+      name: template-id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: The id of the template, as generated by the odrl-pap that stores it
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 25
+    CmAddress:
+      name: cmAddress
+      in: query
+      required: false
+      schema:
+        type: string
+      description: Address of the remote contract management, URL-encoded. Requires cmClientId and cmScope.
+    CmClientId:
+      name: cmClientId
+      in: query
+      required: false
+      schema:
+        type: string
+      description: Client id to be used for the credential request towards the remote contract management. Requires cmAddress and cmScope.
+    CmScope:
+      name: cmScope
+      in: query
+      required: false
+      schema:
+        type: array
+        items:
+          type: string
+      description: Scope(s) to be used for the credential request towards the remote contract management, repeat the parameter for several. Requires cmAddress and cmClientId.
+  responses:
+    BadRequest:
+      description: The request is invalid, e.g. an incomplete remote contract management, or the odrl-pap rejected it (a template or policy it cannot handle). The message tells why.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: The odrl-pap (local or remote) does not know the template.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotImplemented:
+      description: This instance is not configured to handle the operation, e.g. the odrl-pap integration or the central marketplace is disabled.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadGateway:
+      description: The odrl-pap or the remote contract management could not be reached, rejected the credential or failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
   schemas:
     OrderEvent:
       type: object
@@ -122,3 +535,242 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Claim'
+    Error:
+      type: object
+      properties:
+        status:
+          type: string
+          example: 400 BAD_REQUEST
+        reason:
+          type: string
+          example: Bad Request
+        message:
+          type: string
+    RemoteContractManagement:
+      type: object
+      description: Everything needed to reach the contract management of another data space participant.
+      properties:
+        address:
+          type: string
+          example: https://contract-management.other-participant.org
+        clientId:
+          type: string
+          example: did:web:my-participant.org
+        scope:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+      required:
+        - address
+        - clientId
+        - scope
+    TemplatePlaceholder:
+      type: object
+      required:
+        - key
+        - name
+        - type
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        type:
+          type: string
+          enum:
+            - string
+            - number
+            - boolean
+            - "xsd:date"
+        options:
+          type: array
+          items:
+            type: string
+    TemplateCreate:
+      type: object
+      required:
+        - name
+        - odrl
+        - placeholders
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        odrl:
+          type: object
+          additionalProperties: true
+        naturalLanguage:
+          type: string
+        placeholders:
+          type: array
+          items:
+            $ref: '#/components/schemas/TemplatePlaceholder'
+    Template:
+      type: object
+      required:
+        - id
+        - name
+        - odrl
+        - placeholders
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        odrl:
+          type: object
+          additionalProperties: true
+        naturalLanguage:
+          type: string
+        placeholders:
+          type: array
+          items:
+            $ref: '#/components/schemas/TemplatePlaceholder'
+    TemplateRequest:
+      type: object
+      properties:
+        template:
+          allOf:
+            - $ref: '#/components/schemas/TemplateCreate'
+        contractManagement:
+          allOf:
+            - $ref: '#/components/schemas/RemoteContractManagement'
+      required:
+        - template
+    TemplateDeleteRequest:
+      type: object
+      properties:
+        contractManagement:
+          allOf:
+            - $ref: '#/components/schemas/RemoteContractManagement'
+    ValidationRequest:
+      type: object
+      properties:
+        validation:
+          allOf:
+            - $ref: '#/components/schemas/PolicyValidation'
+        contractManagement:
+          allOf:
+            - $ref: '#/components/schemas/RemoteContractManagement'
+      required:
+        - validation
+    PolicyValidation:
+      type: object
+      description: The policy and the input to evaluate it against, as the odrl-pap takes them. Give testRequest or jsonInput, not both.
+      properties:
+        policy:
+          type: object
+          additionalProperties: true
+        testRequest:
+          allOf:
+            - $ref: '#/components/schemas/TestRequest'
+        jsonInput:
+          allOf:
+            - $ref: '#/components/schemas/GenericJsonInput'
+        additionalContexts:
+          type: array
+          description: JSON-LD contexts to override how URIs are compacted.
+          items:
+            type: object
+            additionalProperties: true
+      required:
+        - policy
+    TestRequest:
+      type: object
+      properties:
+        method:
+          type: string
+          enum: ["POST", "PATCH", "PUT", "GET", "DELETE"]
+        host:
+          type: string
+        path:
+          type: string
+        protocol:
+          type: string
+          enum: ["https"]
+        body:
+          type: object
+        headers:
+          allOf:
+            - $ref: '#/components/schemas/TestRequestHeaders'
+    TestRequestHeaders:
+      type: object
+      properties:
+        accept:
+          type: string
+        authorization:
+          type: string
+        content-type:
+          type: string
+    GenericJsonInput:
+      type: object
+      properties:
+        payload:
+          type: object
+          additionalProperties: true
+        subject:
+          type: object
+          additionalProperties: true
+      required:
+        - payload
+    ValidationResponse:
+      type: object
+      properties:
+        allow:
+          type: boolean
+        explanation:
+          type: array
+          items:
+            type: string
+    Mappings:
+      type: object
+      properties:
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+        operators:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+        operands:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+        rightOperands:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+        leftOperands:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+        assignees:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+        constraints:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+    Mapping:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        parameterCount:
+          type: integer
+          format: int32
+          default: 0

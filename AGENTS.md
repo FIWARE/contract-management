@@ -39,8 +39,10 @@ src/main/java/org/fiware/iam/
     Oid4VpAuthHandler.java          # OID4VP authentication filter
     AuthHandler.java                # General auth filter
   management/                       # Contract management adapter/controller
-  pap/                              # ODRL-PAP: PAPAdapter, PapProductOrderHandler; policies go to /policy or, with a
-                                    # serviceId (domain/ServicePolicy, ticket 211), to /service/{id}/policy
+  pap/                              # Policy administration point (PAPAdapter: policies, PapTemplateAdapter: templates, PapValidationAdapter: validation)
+                                    # and its API below /pap (templates, /service/{id}/template, /validate, /mappings): PapController -> PapService
+                                    # -> local adapter or ContractManagementAdapter.forward; PapOperationFailures classifies every downstream failure
+                                    # PapProductOrderHandler policies go to /policy or, with a serviceId (domain/ServicePolicy), to /service/{id}/policy
   til/                              # TrustedIssuersListAdapter: scope-attributed grants at the trusted-issuers-list (TIL)
   tmforum/                          # TM Forum API integration (orders, catalog, agreements, quotes)
   exception/                        # Custom exception types (ContractManagementException base, FailureReason codes)
@@ -64,7 +66,7 @@ src/test/resources/
   oid4vp/credentials/               # Test JWT/SD-JWT credentials
 
 api/
-  contract-management.yaml          # OpenAPI of CM's own API -> generated org.fiware.iam.cm.api/.model (*VO)
+  contract-management.yaml          # OpenAPI of CM's own API (orders, templates) -> generated org.fiware.iam.cm.api/.model (*VO)
   dataspace-events.yaml             # Data space events API -> org.fiware.iam.events.api/.model (DataSpaceEventVO)
   rainbow.yaml                      # Rainbow client spec -> org.fiware.rainbow.*
   (pom only) til.api.url            # TIL management spec -> org.fiware.iam.til.* (TrustedIssuersListAdapter)
@@ -117,6 +119,17 @@ mvn test -Dtest=TMForumAdapterTest
   never log-and-rethrow. At that single point log `DownstreamError.reason(e)` (adds the downstream status/body, which the
   stacktrace lacks) and attach the exception. Lines about an order start with
   `Order <id>:`. Whole policies/orders only at DEBUG. Output format via `LOG_FORMAT=TEXT|JSON` (see README)
+
+- PAP operation errors (templates, validation, mappings): `PapOperationException` carries the status to answer with (passed on for 400/404/409/422 of the PAP or remote, 502 otherwise,
+  501 if disabled); `PapOperationFailures.guard` maps every downstream failure to it. Optional parameters of a generated `*Api` have to be
+  annotated `@Nullable` again in the controller, Micronaut does not inherit it (otherwise a missing one is answered with 400)
+- OpenAPI models: a property that is a plain `$ref` is initialized to an empty object (`new XVO()`) by the generator, so an absent one is no longer
+  `null` (an absent `contractManagement` looked like an incomplete remote, an absent `jsonInput` switched the PAP to the JSON context). Wrap it
+  in `allOf: [$ref]` in `api/contract-management.yaml`; test the real controller + service with `PapOperationsEndToEndHttpTest`
+- Remote CM calls (templates, validation, mappings): `RemoteContractManagementClient.forward` sends the same request the remote CM's own endpoint takes,
+  i.e. with the envelope (`{"template": ...}`) and without the remote. The remote is chosen by the caller of CM, so the client never follows a redirect
+  (`NoRedirectHttpClientConfiguration`) and authenticates through `SinkAuthHandler`, like the data space sinks; `/pap/**` must not face other participants
+- JDK: the build needs Java 21; a newer default JDK fails with `TypeTag :: UNKNOWN` (Lombok), set `JAVA_HOME` to a 21
 
 ## Important Files
 - `pom.xml` — Maven build config, all dependencies
