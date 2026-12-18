@@ -8,7 +8,6 @@ import jakarta.inject.Singleton;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.fiware.iam.cm.model.CredentialVO;
-import org.fiware.iam.cm.model.OdrlPolicyJsonVO;
 import org.fiware.iam.cm.model.OrderEventVO;
 import org.fiware.iam.configuration.GeneralProperties;
 import org.fiware.iam.http.HttpResponses;
@@ -87,21 +86,21 @@ public class ContractManagementProductOrderHandler implements ProductOrderHandle
         Map<ContractManagement, OrderEventVO> orderMap = new HashMap<>();
         resultTuple.getT1()
                 .forEach(policyConfig -> {
-                    List<OdrlPolicyJsonVO> odrlPolicies = policyConfig.policies().stream()
-                            .map(cmMapper::map)
-                            .toList();
-                    if (orderMap.containsKey(policyConfig.contractManagement())) {
-                        OrderEventVO orderVO = orderMap.get(policyConfig.contractManagement());
-                        List<OdrlPolicyJsonVO> allPolicies = new ArrayList<>(orderVO.getPolicies());
-                        allPolicies.addAll(odrlPolicies);
-                        orderVO.setPolicies(allPolicies);
-                        orderMap.put(policyConfig.contractManagement(), orderVO);
-                    } else {
-                        orderMap.put(policyConfig.contractManagement(), new OrderEventVO()
-                                .orderId(productOrderVO.getId())
-                                .customerId(did)
-                                .policies(odrlPolicies));
-                    }
+                    OrderEventVO orderVO = orderMap.computeIfAbsent(policyConfig.contractManagement(),
+                            contractManagement -> new OrderEventVO()
+                                    .orderId(productOrderVO.getId())
+                                    .customerId(did)
+                                    .policies(new ArrayList<>())
+                                    .servicePolicies(new ArrayList<>()));
+                    // service entries travel separately, so that a receiver not knowing them ignores them
+                    // instead of installing them under its main policy path
+                    policyConfig.policies().forEach(servicePolicy -> {
+                        if (servicePolicy.serviceId() == null) {
+                            orderVO.getPolicies().add(cmMapper.map(servicePolicy.policy()));
+                        } else {
+                            orderVO.getServicePolicies().add(cmMapper.map(servicePolicy));
+                        }
+                    });
                 });
         resultTuple.getT2()
                 .forEach(cc -> {

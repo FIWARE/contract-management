@@ -42,6 +42,7 @@ src/main/java/org/fiware/iam/
   pap/                              # Policy administration point (PAPAdapter: policies, PapTemplateAdapter: templates, PapValidationAdapter: validation)
                                     # and its API below /pap (templates, /service/{id}/template, /validate, /mappings): PapController -> PapService
                                     # -> local adapter or ContractManagementAdapter.forward; PapOperationFailures classifies every downstream failure
+                                    # PapProductOrderHandler policies go to /policy or, with a serviceId (domain/ServicePolicy), to /service/{id}/policy
   til/                              # TrustedIssuersListAdapter: scope-attributed grants at the trusted-issuers-list (TIL)
   tmforum/                          # TM Forum API integration (orders, catalog, agreements, quotes)
   exception/                        # Custom exception types (ContractManagementException base, FailureReason codes)

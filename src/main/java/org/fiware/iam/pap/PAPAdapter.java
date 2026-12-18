@@ -2,20 +2,24 @@ package org.fiware.iam.pap;
 
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.http.HttpResponse;
+import io.micronaut.http.HttpStatus;
 import jakarta.inject.Singleton;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import org.fiware.iam.configuration.GeneralProperties;
+import org.fiware.iam.domain.ServicePolicy;
 import org.fiware.iam.exception.FailureReason;
 import org.fiware.iam.exception.PapException;
 import org.fiware.iam.http.HttpResponses;
 import org.fiware.iam.odrl.pap.api.PolicyApiClient;
+import org.fiware.iam.odrl.pap.api.ServiceApiClient;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Responsible for handling connections with the PAP.
@@ -42,40 +46,97 @@ public class PAPAdapter {
 	private static final String VC_CURRENT_PARTY_OPERAND = "vc:currentParty";
 
 	private static final String ID_TEMPLATE = "%s-%s";
+	private static final String REJECTED_POLICY_TEMPLATE = "The PAP rejected policy %s for assignee %s.";
+	private static final String REJECTED_SERVICE_POLICY_TEMPLATE = "The PAP rejected policy %s for assignee %s under service %s.";
+	private static final String SERVICE_NOT_FOUND_TEMPLATE = "The PAP has no service %s for policy %s. Create the service at the PAP or correct the serviceId in the product specification.";
+	private static final String NOT_DELETED_TEMPLATE = "The PAP could not delete policy %s.";
+	private static final String NOT_DELETED_FROM_SERVICE_TEMPLATE = "The PAP could not delete policy %s under service %s.";
+	private static final String STILL_PRESENT_TEMPLATE = "Policy %s is still present at the PAP after deleting it under service %s; it probably lives under another service. Remove it with DELETE /policy/odrl/%s at the PAP.";
 
 	private final PolicyApiClient papClient;
+	private final ServiceApiClient serviceClient;
 
 	/**
-	 * Creates the given policy for the given customer (added as assignee) in the ODRL-PAP. Since this becomes a concrete instantiation of the policy,
-	 * its ID will be updated to include the product-order it originates from
+	 * Creates the given policy for the given customer (added as assignee) in the ODRL-PAP, under its service if it has one.
+	 * Since this becomes a concrete instantiation of the policy, its ID will be updated to include the product-order it originates from
 	 */
-	public Mono<Boolean> createPolicy(String customer, String orderId, Map<String, Object> policy) {
+	public Mono<Boolean> createPolicy(String customer, String orderId, ServicePolicy servicePolicy) {
 		// deferred, so that an invalid policy (thrown while preparing it) is signalled through the returned Mono like any other error
 		return Mono.defer(() -> {
-			Map<String, Object> finalPolicy = addAssignee(customer, updatePolicyId(orderId, policy));
+			Map<String, Object> finalPolicy = addAssignee(customer, updatePolicyId(orderId, servicePolicy.policy()));
 			String uid = (String) finalPolicy.get(UID_KEY);
-			return papClient.createPolicy(finalPolicy)
-					.onErrorMap(HttpClientResponseException.class, e -> new PapException(FailureReason.PAP_REJECTED_POLICY,
-							"The PAP rejected policy %s for assignee %s.".formatted(uid, customer), e))
+			String serviceId = servicePolicy.serviceId();
+			if (serviceId == null) {
+				return papClient.createPolicy(finalPolicy)
+						.onErrorMap(HttpClientResponseException.class, e -> new PapException(FailureReason.PAP_REJECTED_POLICY,
+								REJECTED_POLICY_TEMPLATE.formatted(uid, customer), e))
+						.map(response -> {
+							log.debug("The PAP answered the creation of policy {} for assignee {} with {}.", uid, customer, response.code());
+							return HttpResponses.isSuccess(response);
+						});
+			}
+			// the PAP stores a policy under a missing service before answering 404, so the service is checked first
+			return requireSuccess(() -> serviceClient.getService(serviceId))
+					.then(requireSuccess(() -> serviceClient.createServicePolicy(serviceId, finalPolicy)))
+					.onErrorMap(e -> isNotFound(e)
+							? new PapException(FailureReason.PAP_SERVICE_NOT_FOUND, SERVICE_NOT_FOUND_TEMPLATE.formatted(serviceId, uid), e)
+							: new PapException(FailureReason.PAP_REJECTED_POLICY,
+									REJECTED_SERVICE_POLICY_TEMPLATE.formatted(uid, customer, serviceId), e))
 					.map(response -> {
-						log.debug("The PAP answered the creation of policy {} for assignee {} with {}.", uid, customer, response.code());
-						return HttpResponses.isSuccess(response);
+						log.debug("The PAP answered the creation of policy {} for assignee {} under service {} with {}.",
+								uid, customer, serviceId, response.code());
+						return true;
 					});
 		});
 	}
 
-	public Mono<Boolean> deletePolicy(String orderId, Map<String, Object> policy) {
+	/**
+	 * Deletes the order's instance of the given policy from the ODRL-PAP, under its service if it has one.
+	 * A service-scoped delete fails if the policy is still present afterwards, e.g. because it lives under another service.
+	 */
+	public Mono<Boolean> deletePolicy(String orderId, ServicePolicy servicePolicy) {
 		// deferred, so that an invalid policy (thrown while building its id) is signalled through the returned Mono like any other error
 		return Mono.defer(() -> {
-			String fullId = buildFullId(orderId, policy);
-			return papClient.deletePolicyByUid(fullId)
-					.onErrorMap(HttpClientResponseException.class, e -> new PapException(FailureReason.PAP_REJECTED_POLICY,
-							"The PAP could not delete policy %s.".formatted(fullId), e))
-					.map(response -> {
-						log.debug("The PAP answered the deletion of policy {} with {}.", fullId, response.code());
-						return HttpResponses.isSuccess(response);
+			String fullId = buildFullId(orderId, servicePolicy.policy());
+			String serviceId = servicePolicy.serviceId();
+			if (serviceId == null) {
+				return papClient.deletePolicyByUid(fullId)
+						.onErrorMap(HttpClientResponseException.class, e -> new PapException(FailureReason.PAP_REJECTED_POLICY,
+								NOT_DELETED_TEMPLATE.formatted(fullId), e))
+						.map(response -> {
+							log.debug("The PAP answered the deletion of policy {} with {}.", fullId, response.code());
+							return HttpResponses.isSuccess(response);
+						});
+			}
+			// the PAP answers 204 even if the policy is not under that service, so only the unscoped uid lookup tells
+			// whether it is gone; that lookup is authoritative, so a 404 on the delete itself is not a failure either
+			Mono<Boolean> verifyGone = requireSuccess(() -> papClient.getPolicyByUid(fullId))
+					.<Boolean>flatMap(stillPresent -> Mono.error(new PapException(FailureReason.PAP_REJECTED_POLICY,
+							STILL_PRESENT_TEMPLATE.formatted(fullId, serviceId, fullId))))
+					.onErrorResume(PAPAdapter::isNotFound, e -> {
+						log.debug("The PAP deleted policy {} under service {}.", fullId, serviceId);
+						return Mono.just(true);
 					});
+			return requireSuccess(() -> serviceClient.deleteServicePolicyByUid(serviceId, fullId))
+					.onErrorResume(PAPAdapter::isNotFound, e -> Mono.empty())
+					.then(verifyGone)
+					.onErrorMap(e -> !(e instanceof PapException), e -> new PapException(FailureReason.PAP_REJECTED_POLICY,
+							NOT_DELETED_FROM_SERVICE_TEMPLATE.formatted(fullId, serviceId), e));
 		});
+	}
+
+	// issued on subscription, so a synchronous failure of the client is signalled through the Mono; a non-2xx answer
+	// (the declarative client may hand back a 404 instead of raising it) becomes an error like the one the client raises
+	private static <T> Mono<HttpResponse<T>> requireSuccess(Supplier<Mono<HttpResponse<T>>> request) {
+		return Mono.defer(request)
+				.flatMap(response -> HttpResponses.isSuccess(response)
+						? Mono.just(response)
+						: Mono.error(new HttpClientResponseException(
+								"The PAP answered " + response.getStatus().getCode(), response)));
+	}
+
+	private static boolean isNotFound(Throwable e) {
+		return e instanceof HttpClientResponseException hcr && hcr.getResponse().code() == HttpStatus.NOT_FOUND.getCode();
 	}
 
 	private String buildFullId(String orderId, Map<String, Object> policy) {

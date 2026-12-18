@@ -90,7 +90,7 @@ spec:
         app.kubernetes.io/name: odrl-pap-provider
     spec:
       containers:
-        - image: quay.io/fiware/odrl-pap:1.0.0
+        - image: quay.io/fiware/odrl-pap:1.2.1
           imagePullPolicy: Always
           name:  odrl-pap-provider
           env:
