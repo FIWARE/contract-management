@@ -157,4 +157,27 @@ public class ContractManagementControllerTest {
 				"The rejection names its reason.");
 		verifyZeroInteractions(trustedIssuersListAdapter, papAdapter);
 	}
+
+	private static Stream<Arguments> invalidPolicies() {
+		List<OdrlPolicyJsonVO> nullEntry = new ArrayList<>();
+		nullEntry.add(null);
+		return Arrays.stream(Action.values()).flatMap(action -> Stream.of(
+				Arguments.of(action, nullEntry),
+				// the generated model carries no properties at all for an empty policy
+				Arguments.of(action, List.of(new OdrlPolicyJsonVO()))));
+	}
+
+	@ParameterizedTest
+	@MethodSource("invalidPolicies")
+	public void anInvalidPolicyIsRejectedBeforeAnythingIsChanged(Action action, List<OdrlPolicyJsonVO> policies) {
+		OrderEventVO event = event(policies, List.of(new ServicePolicyVO().serviceId(PAP_SERVICE_ID)
+				.policy(odrl(SERVICE_POLICY))));
+
+		IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+				() -> action.handle(controller, event).block());
+
+		assertTrue(thrown.getMessage().contains(FailureReason.INVALID_POLICY.getCode()),
+				"The rejection names its reason.");
+		verifyZeroInteractions(trustedIssuersListAdapter, papAdapter);
+	}
 }

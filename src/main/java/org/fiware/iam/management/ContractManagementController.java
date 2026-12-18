@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.fiware.iam.pap.PAPAdapter;
 import org.fiware.iam.cm.api.OrderApi;
+import org.fiware.iam.cm.model.OdrlPolicyJsonVO;
 import org.fiware.iam.cm.model.OrderEventVO;
 import org.fiware.iam.cm.model.ServicePolicyVO;
 import org.fiware.iam.configuration.GeneralProperties;
@@ -35,6 +36,7 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class ContractManagementController implements OrderApi {
 
+    private static final String POLICIES_FIELD = "policies";
     private static final String SERVICE_POLICIES_FIELD = "servicePolicies";
     private static final String SERVICE_ID_FIELD = "serviceId";
     private static final String POLICY_FIELD = "policy";
@@ -89,10 +91,18 @@ public class ContractManagementController implements OrderApi {
     private static List<ServicePolicy> toServicePolicies(OrderEventVO orderEvent) {
         return Stream.concat(
                         Optional.ofNullable(orderEvent.getPolicies()).orElse(List.of()).stream()
-                                .map(policy -> new ServicePolicy(null, policy.getAdditionalProperties())),
+                                .map(policy -> toMainPolicy(orderEvent.getOrderId(), policy)),
                         Optional.ofNullable(orderEvent.getServicePolicies()).orElse(List.of()).stream()
                                 .map(servicePolicy -> toServicePolicy(orderEvent.getOrderId(), servicePolicy)))
                 .toList();
+    }
+
+    private static ServicePolicy toMainPolicy(String orderId, OdrlPolicyJsonVO policy) {
+        // the generated model defaults a missing policy to an empty one, a null entry is a malformed event
+        if (policy == null || policy.getAdditionalProperties() == null) {
+            throw invalidPolicy(FailureReason.INVALID_POLICY, orderId, POLICIES_FIELD, "contains an empty entry");
+        }
+        return new ServicePolicy(null, policy.getAdditionalProperties());
     }
 
     private static ServicePolicy toServicePolicy(String orderId, ServicePolicyVO servicePolicy) {
@@ -111,8 +121,12 @@ public class ContractManagementController implements OrderApi {
     }
 
     private static IllegalArgumentException invalidServicePolicy(String orderId, String problem) {
-        return new IllegalArgumentException(FailureReason.INVALID_SERVICE_POLICY.format(
-                "Order %s: %s %s.".formatted(orderId, SERVICE_POLICIES_FIELD, problem)));
+        return invalidPolicy(FailureReason.INVALID_SERVICE_POLICY, orderId, SERVICE_POLICIES_FIELD, problem);
+    }
+
+    private static IllegalArgumentException invalidPolicy(FailureReason reason, String orderId, String field,
+            String problem) {
+        return new IllegalArgumentException(reason.format("Order %s: %s %s.".formatted(orderId, field, problem)));
     }
 
     private Mono<HttpResponse<Object>> toResponse(String orderId, OrderAction action, List<Mono<Boolean>> successList) {

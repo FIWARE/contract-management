@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -76,10 +77,12 @@ public class PolicyResolver {
     private static final String QUOTE_NOT_RESOLVABLE = "The quote %s referenced by the order could not be resolved.";
     private static final String CONFLICTING_POLICIES = "The composition of specification %s contains two different entries claiming the uid %s (%s vs. %s). Refusing to install either of them.";
     private static final String CONFLICTING_PROVIDERS = "The composition of specification %s declares more than one provider: %s. Composition across providers is not supported.";
-    private static final String INVALID_SERVICE_POLICY = "A service entry of the %s characteristic needs a non-blank string '%s' and an object '%s'; got serviceId %s with keys %s.";
+    private static final String INVALID_SERVICE_POLICY = "A service entry of the %s characteristic needs a non-blank string '%s' and an object '%s' and nothing else; got serviceId %s with keys %s.";
     private static final String ODRL_UID_KEY = "odrl:uid";
     private static final String SERVICE_ID_KEY = "serviceId";
     private static final String SERVICE_POLICY_KEY = "policy";
+    // servicePolicy.json sets additionalProperties: false, so an entry that validates has exactly these keys
+    private static final Set<String> SERVICE_POLICY_KEYS = Set.of(SERVICE_ID_KEY, SERVICE_POLICY_KEY);
     static final String MAIN_POLICY_LABEL = "<main>";
     private static final TypeReference<Map<String, Object>> POLICY_TYPE = new TypeReference<>() {
     };
@@ -361,7 +364,8 @@ public class PolicyResolver {
     /**
      * Map one characteristic element to a policy; an element carrying {@code serviceId} is a service entry.
      *
-     * @throws TMForumException if a service entry lacks a non-blank string serviceId or an object policy
+     * @throws TMForumException if a service entry lacks a non-blank string serviceId or an object policy,
+     *                          or carries any other key
      */
     @SuppressWarnings("unchecked")
     private static ServicePolicy toServicePolicy(Map<String, Object> element) {
@@ -369,7 +373,8 @@ public class PolicyResolver {
             return new ServicePolicy(null, element);
         }
         if (element.get(SERVICE_ID_KEY) instanceof String serviceId && !serviceId.isBlank()
-                && element.get(SERVICE_POLICY_KEY) instanceof Map<?, ?> policy) {
+                && element.get(SERVICE_POLICY_KEY) instanceof Map<?, ?> policy
+                && SERVICE_POLICY_KEYS.containsAll(element.keySet())) {
             return new ServicePolicy(serviceId, (Map<String, Object>) policy);
         }
         throw new TMForumException(FailureReason.INVALID_SERVICE_POLICY, INVALID_SERVICE_POLICY.formatted(

@@ -648,7 +648,18 @@ class PolicyResolverTest {
 				Arguments.of("with a policy that is no object", serviceEntry(PAP_SERVICE_ID, POLICY_ID)),
 				Arguments.of("with a null serviceId", serviceEntry(null, SERVICE_POLICY)),
 				Arguments.of("with a blank serviceId", serviceEntry(" ", SERVICE_POLICY)),
-				Arguments.of("with a non-string serviceId", serviceEntry(42, SERVICE_POLICY)));
+				Arguments.of("with a non-string serviceId", serviceEntry(42, SERVICE_POLICY)),
+				// servicePolicy.json sets additionalProperties: false, the resolver rejects the same entries
+				Arguments.of("with an unknown key", entryWith(SERVICE_ID_KEY, PAP_SERVICE_ID,
+						SERVICE_POLICY_KEY, SERVICE_POLICY, "serviceid", OTHER_PAP_SERVICE_ID)));
+	}
+
+	private static Map<String, Object> entryWith(Object... keysAndValues) {
+		Map<String, Object> entry = new HashMap<>();
+		for (int i = 0; i < keysAndValues.length; i += 2) {
+			entry.put((String) keysAndValues[i], keysAndValues[i + 1]);
+		}
+		return entry;
 	}
 
 	@ParameterizedTest(name = "a service entry {0} fails the resolution")
